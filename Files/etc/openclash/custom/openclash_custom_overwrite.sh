@@ -134,6 +134,15 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
     backup_select.delete("include-all")
     backup_select.delete("filter")
 
+    # 美国优先追加「备用策略」为最后兜底：美国节点与全球自动都失效时（主订阅
+    # 整体挂掉/到期），默认代理仍能落到独享备用线路，不至于全网断。
+    # 放在 fallback 末尾是安全的：备用策略是 select 组，Alive() 恒 true，
+    # 放前面会永远被选中；放末尾只在前面 url-test 全挂时才轮到它。
+    us_first = groups.find { |g| g.is_a?(Hash) && g["name"] == "美国优先" }
+    if us_first && us_first["proxies"].is_a?(Array) && !us_first["proxies"].include?("备用策略")
+      us_first["proxies"] = us_first["proxies"] + ["备用策略"]
+    end
+
     groups.each do |g|
       next unless g.is_a?(Hash) && g["type"] == "select" && g["proxies"].is_a?(Array)
       next if g["name"] == "备用策略" || g["proxies"].include?("备用策略")
