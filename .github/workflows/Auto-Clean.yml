@@ -37,4 +37,6 @@ jobs:
           releases_keep_latest: 5
           delete_tags: true
           delete_workflows: true
-          workflows_keep_day: 0
+          # 保留 3 天 run 历史：原来 0 会在每天清理时删掉全部已完成 run，
+          # Actions 页面看不到任何历史，无法排查「构建为什么在这个点触发」。
+          workflows_keep_day: 3

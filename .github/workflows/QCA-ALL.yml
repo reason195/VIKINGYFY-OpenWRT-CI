@@ -31,6 +31,11 @@ on:
         default: 'false'
         required: false
         type: boolean
+      SKIP_IF_NO_UPDATE:
+        description: '上游无更新时跳过编译（外部定时器用，行为等同 schedule）。'
+        default: 'false'
+        required: false
+        type: boolean
 
 # 默认只读；只有发布构建 job 需要写入 release 与清理缓存。
 permissions:
@@ -67,6 +72,10 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{github.token}}
+          # check job 不做 checkout，gh 没有 git 上下文会报
+          # "failed to run git: not a git repository" 并静默失败，
+          # 导致 LAST_SHA 永远为空、每次都被判成「有更新」而天天编译。
+          GH_REPO: ${{github.repository}}
         run: |
           # 本项目仅构建 jdcloud_re-cs-07（IPQ60XX-WIFI-NO），与下方 config job 保持一致
           LAST_TAG=$(gh release list --limit 30 --json tagName -q '.[].tagName' | grep '^IPQ60XX-WIFI-NO-VIKINGYFY-owrt-' | head -n 1)
@@ -105,7 +114,7 @@ jobs:
             echo "检查结果：无法获取哈希，按有更新处理！"
           fi
 
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "${{github.event.inputs.CHECK_ONLY}}" != "true" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "${{github.event.inputs.CHECK_ONLY}}" != "true" && "${{github.event.inputs.SKIP_IF_NO_UPDATE}}" != "true" ]]; then
             # 手动触发保留强制编译：检查结论仅记录到日志，不作为跳过依据
             echo "手动触发，无论检查结论如何均开始编译！"
             echo "skip=false" >> $GITHUB_OUTPUT
@@ -120,7 +129,11 @@ jobs:
   config:
     name: IPQ60XX-WIFI-NO
     needs: check
-    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.CHECK_ONLY != 'true') || (github.event_name != 'workflow_dispatch' && needs.check.outputs.skip != 'true')
+    # 手动触发默认强制编译；外部定时器传 SKIP_IF_NO_UPDATE=true 时尊重检查结论
+    if: >
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.CHECK_ONLY != 'true' &&
+       (github.event.inputs.SKIP_IF_NO_UPDATE != 'true' || needs.check.outputs.skip != 'true'))
+      || (github.event_name != 'workflow_dispatch' && needs.check.outputs.skip != 'true')
 
     #调用公用编译核心WRT-CORE.yml
     uses: ./.github/workflows/WRT-CORE.yml
