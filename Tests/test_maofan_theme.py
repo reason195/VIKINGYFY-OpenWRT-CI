@@ -37,10 +37,14 @@ class MaofanThemeTest(unittest.TestCase):
 
     def test_package_source(self):
         text = PACKAGES.read_text(encoding="utf-8")
-        self.assertIn('"huladabang/luci-theme-maofan"', text)
-        self.assertIn('UPDATE_PACKAGE "maofan" "huladabang/luci-theme-maofan" "main" "pkg"', text)
-        # stun 是可选 C 程序，装了才有 NAT 类型显示，本项目不装
-        self.assertIn("rm -rf ./maofan-stun", text)
+        self.assertIn("huladabang/luci-theme-maofan.git", text)
+        # 必须 clone 到独立目录：clone 目录名与主题包同名，用 UPDATE_PACKAGE 的
+        # pkg 模式会被随后的 rm -rf ./luci-theme-maofan 连主题一起删掉
+        self.assertIn("./.maofan-src", text)
+        for pkg in ("luci-theme-maofan", "luci-app-maofan", "maofan-data"):
+            with self.subTest(pkg=pkg):
+                self.assertIn(pkg, text)
+        self.assertNotIn('UPDATE_PACKAGE "maofan"', text)
 
     def test_first_boot_activation(self):
         text = DEFAULTS.read_text(encoding="utf-8")

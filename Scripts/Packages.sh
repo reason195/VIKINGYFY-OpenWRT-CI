@@ -56,11 +56,16 @@ UPDATE_PACKAGE "noobwrt" "nooblk-98/luci-theme-noobwrt" "master"
 UPDATE_PACKAGE "shadcn" "eamonxg/luci-theme-shadcn" "main"
 UPDATE_PACKAGE "theme-fluent" "LazuliKao/luci-theme-fluent" "main"
 
-# MaoFan（猫点饭）主题：monorepo，pkg 模式按 "maofan" 匹配会把
-# luci-theme-maofan / luci-app-maofan / maofan-data / maofan-stun 四个包一起提出来。
-# stun 是可选的 C 语言 NAT 类型探测程序（仪表盘用到，缺了只是不显示 NAT 类型），本项目不装。
-UPDATE_PACKAGE "maofan" "huladabang/luci-theme-maofan" "main" "pkg"
-rm -rf ./maofan-stun
+# MaoFan（猫点饭）主题：monorepo（packages/ 下四个包）。不能用 UPDATE_PACKAGE 的 pkg 模式：
+# 它的 clone 目录名恰好是 luci-theme-maofan，pkg 模式 cp 会拷进这个同名目录，
+# 紧接着 rm -rf ./luci-theme-maofan 会把刚拷进去的主题一起删掉。
+# 这里 clone 到独立目录再逐个拷。stun 是可选的 C 语言 NAT 类型探测程序，本项目不装。
+git clone --depth=1 --single-branch --branch main https://github.com/huladabang/luci-theme-maofan.git ./.maofan-src
+for pkg in luci-theme-maofan luci-app-maofan maofan-data; do
+	rm -rf "./$pkg"
+	cp -rf "./.maofan-src/packages/$pkg" "./$pkg"
+done
+rm -rf ./.maofan-src
 
 UPDATE_PACKAGE "momo" "nikkinikki-org/OpenWrt-momo" "main"
 UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main"
