@@ -25,7 +25,7 @@ DEFAULTS = ROOT / "Files/etc/uci-defaults/97-maofan-theme.sh"
 class MaofanThemeTest(unittest.TestCase):
     def test_packages_selected(self):
         text = GENERAL.read_text(encoding="utf-8")
-        for pkg in ("luci-theme-maofan", "luci-app-maofan", "maofan-data"):
+        for pkg in ("luci-theme-maofan", "luci-app-maofan", "maofan-data", "maofan-stun"):
             with self.subTest(pkg=pkg):
                 self.assertIn("CONFIG_PACKAGE_%s=y" % pkg, text)
         # 兜底主题：主题文件异常时还能从 LuCI 切回去
@@ -41,7 +41,7 @@ class MaofanThemeTest(unittest.TestCase):
         # 必须 clone 到独立目录：clone 目录名与主题包同名，用 UPDATE_PACKAGE 的
         # pkg 模式会被随后的 rm -rf ./luci-theme-maofan 连主题一起删掉
         self.assertIn("./.maofan-src", text)
-        for pkg in ("luci-theme-maofan", "luci-app-maofan", "maofan-data"):
+        for pkg in ("luci-theme-maofan", "luci-app-maofan", "maofan-data", "maofan-stun"):
             with self.subTest(pkg=pkg):
                 self.assertIn(pkg, text)
         self.assertNotIn('UPDATE_PACKAGE "maofan"', text)

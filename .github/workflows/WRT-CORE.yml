@@ -188,6 +188,20 @@ jobs:
             echo "caches cleanup done!"
           fi
 
+      - name: 剔除无快照的 PON 软件源
+        run: |
+          cd ./wrt/
+
+          # 上游 feeds.conf.default 带 pon_drivers / pon_userspace（pbs05 仓库），
+          # 但 downloads.immortalwrt.org 的 snapshots 并不发布这两个 feed（实测 404），
+          # 留着会写进设备 /etc/apk/repositories.d/distfeeds.list，
+          # 导致设备上 apk update 报 wget error 8、退出码 2。
+          # 本机型 qualcommax 用不到 PON，直接从 feeds 里删掉。
+          for f in feeds.conf feeds.conf.default; do
+            [ -f "$f" ] && sed -i '/^src-git pon_/d' "$f"
+          done
+          grep -c '^src-git' feeds.conf.default
+
       - name: Update Feeds
         run: |
           cd ./wrt/

@@ -10,6 +10,8 @@ CONFIG_PACKAGE_luci-app-tailscale=y
 CONFIG_PACKAGE_luci-theme-maofan=y
 CONFIG_PACKAGE_luci-app-maofan=y
 CONFIG_PACKAGE_maofan-data=y
+#NAT 类型探测（仪表盘显示 NAT 类型用；纯 C 程序，无额外依赖）
+CONFIG_PACKAGE_maofan-stun=y
 #bootstrap 保留作兜底：主题文件异常时可从 系统→系统→语言和界面 切回
 CONFIG_PACKAGE_luci-theme-bootstrap=y
 #增加插件
