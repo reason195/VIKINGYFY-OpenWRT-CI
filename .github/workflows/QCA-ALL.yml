@@ -157,8 +157,8 @@ jobs:
     with:
       #编译配置（本项目仅构建 jdcloud_re-cs-07）
       WRT_CONFIG: IPQ60XX-WIFI-NO
-      #默认主题
-      WRT_THEME: bootstrap
+      #默认主题（MaoFan；Settings.sh 会把 luci 集合的 luci-theme-bootstrap 依赖改成本主题）
+      WRT_THEME: maofan
       #默认主机名
       WRT_NAME: OWRT
       #默认WIFI名称

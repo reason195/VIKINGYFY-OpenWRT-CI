@@ -56,6 +56,12 @@ UPDATE_PACKAGE "noobwrt" "nooblk-98/luci-theme-noobwrt" "master"
 UPDATE_PACKAGE "shadcn" "eamonxg/luci-theme-shadcn" "main"
 UPDATE_PACKAGE "theme-fluent" "LazuliKao/luci-theme-fluent" "main"
 
+# MaoFan（猫点饭）主题：monorepo，pkg 模式按 "maofan" 匹配会把
+# luci-theme-maofan / luci-app-maofan / maofan-data / maofan-stun 四个包一起提出来。
+# stun 是可选的 C 语言 NAT 类型探测程序（仪表盘用到，缺了只是不显示 NAT 类型），本项目不装。
+UPDATE_PACKAGE "maofan" "huladabang/luci-theme-maofan" "main" "pkg"
+rm -rf ./maofan-stun
+
 UPDATE_PACKAGE "momo" "nikkinikki-org/OpenWrt-momo" "main"
 UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main"
 UPDATE_PACKAGE "openclash" "vernesong/OpenClash" "master" "pkg"
