@@ -1,0 +1,26 @@
+{
+	"luci-app-tailscale": {
+		"description": "Grant access to Tailscale configuration",
+		"read": {
+			"file": {
+				"/sbin/ip -s -j ad": [ "exec" ],
+				"/sbin/logread": [ "read" ],
+				"/sbin/logread -e tailscale": [ "exec" ],
+				"/sbin/logread -e *": [ "exec" ],
+				"/usr/libexec/logread-ubox": [ "read" ],
+				"/usr/libexec/logread-ubox -e tailscale": [ "exec" ],
+				"/usr/libexec/logread-ubox -e *": [ "exec" ],
+				"/usr/sbin/tailscale status --json": [ "exec" ],
+				"/usr/sbin/tailscale login": [ "exec" ],
+				"/usr/sbin/tailscale logout": [ "exec" ]
+			},
+			"ubus": {
+				"service": [ "list" ]
+			},
+			"uci": [ "tailscale" ]
+		},
+		"write": {
+			"uci": [ "tailscale" ]
+		}
+	}
+}

@@ -35,13 +35,12 @@ if [ -z "$(uci -q get firewall.ts_snat)" ]; then
 	uci commit firewall
 fi
 
-# 4) 面板「Logs」页读不出内容：log.js 先 fs.stat('/sbin/logread') 探测路径，
-#    但包自带的 ACL 只给了 `logread -e tailscale` 的 exec 权限，没有 stat/read，
-#    探测返回 null → logger 为 null → 页面空白。补一条 read 权限。
-ACL=/usr/share/rpcd/acl.d/luci-app-tailscale.json
-if [ -f "$ACL" ] && ! grep -q '"/sbin/logread"' "$ACL"; then
-	sed -i 's#^	*"/sbin/logread -e tailscale"#				"/sbin/logread": [ "read" ],\n&#' "$ACL"
-	/etc/init.d/rpcd restart
-fi
+# 4) 面板「Logs」页报 PermissionError: access to command denied by ACL。
+#    根因：log.js 用 fs.stat('/sbin/logread') 探测路径，rpcd 的 file.stat 返回的是
+#    软链解析后的真实路径 /usr/libexec/logread-ubox，随后就拿这个路径去 fs.exec_direct，
+#    而包自带 ACL 只授权了 "/sbin/logread -e tailscale" —— 命令串对不上，必然被拒。
+#    （实测：同一会话里 exec /sbin/logread 返回 0，exec /usr/libexec/logread-ubox 返回 6。）
+#    修法：整份 ACL 走 Files 覆盖层（Files/usr/share/rpcd/acl.d/luci-app-tailscale.json），
+#    同时授权软链路径与真实路径。这里不再 sed 改 JSON —— 字符串匹配太脆，容易把 JSON 改坏。
 
 exit 0
