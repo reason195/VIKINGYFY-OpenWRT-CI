@@ -45,6 +45,9 @@ class MaofanThemeTest(unittest.TestCase):
             with self.subTest(pkg=pkg):
                 self.assertIn(pkg, text)
         self.assertNotIn('UPDATE_PACKAGE "maofan"', text)
+        # init 脚本必须补执行位：上游 maofan-data 里是 0644，procd 不启动采集器
+        self.assertIn("*/etc/init.d/*", text)
+        self.assertIn("chmod 755", text)
 
     def test_first_boot_activation(self):
         text = DEFAULTS.read_text(encoding="utf-8")

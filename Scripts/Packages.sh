@@ -66,6 +66,10 @@ for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
 	cp -rf "./.maofan-src/packages/$pkg" "./$pkg"
 done
 rm -rf ./.maofan-src
+# 上游 maofan-data 的 /etc/init.d/maofan-collector 在 git 里是 0644，procd 不会启动它，
+# 结果仪表盘的历史曲线/流量采样一直是空的（实机 2026-12-07 刷机后确认）。
+# 这里统一给 maofan 三件套的 init 脚本补执行位，免得每次刷机都要手工 chmod。
+find ./maofan-data ./luci-app-maofan ./luci-theme-maofan -path '*/etc/init.d/*' -type f -exec chmod 755 {} +
 
 UPDATE_PACKAGE "momo" "nikkinikki-org/OpenWrt-momo" "main"
 UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main"
