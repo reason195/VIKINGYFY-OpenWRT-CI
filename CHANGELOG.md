@@ -1,3 +1,26 @@
+# 变更记录（2026-12-10）：Telegram 域名纳入 fake-ip 白名单（修 DNS 污染导致的自签证书）
+
+**背景**：2026-12-10 22:01 网关报 `[telegram] channel exited: ... DEPTH_ZERO_SELF_SIGNED_CERT`，之前 19:49–20:00 还有一段 `UND_ERR_CONNECT_TIMEOUT` 退避。排查确认：旁路由 OpenClash fake-ip 把 `api.telegram.org` 解析成 `198.18.0.4`，TLS 握手拿到的是自签证书，Telegram 通道只能靠「备用 API IP」兜底恢复。
+
+**为什么以前没暴露**：fake-ip-filter 里有 `rule-set:China`、`rule-set:oc-cn-domain`，国内域名本来就返回真实 IP；Telegram 不在其中，一直吃 fake-ip。
+
+## 改动
+
+- `Files/etc/openclash/custom/openclash_custom_fake_filter.list`：新增 Telegram 段 `+.telegram.org`、`+.t.me`、`+.telegram.me`、`+.telegram-cdn.org`、`+.cdn-telegram.org`（持久化来源，OpenClash 重启后仍生效）。
+- `Files/etc/openclash/custom/openclash_custom_overwrite.sh`：新增一段 ruby 注入，把上述域名补进 `dns.fake-ip-filter`（与 Tailscale 段同样的双保险写法，list 未生效时仍能兜住）。
+- `Scripts/verify_flash.py`：`fake_need` 增加 `+.telegram.org`，刷机后校验会直接抓出来。
+
+## 只修解析，不改路由
+
+Telegram 目标 IP 在境外，仍按规则集走代理；**没有**加 `DIRECT` 规则——直连在国内网络下必然失败。
+
+## 实机验证（旁路由 192.168.1.2）
+
+- 修复前：`getent ahostsv4 api.telegram.org` → `198.18.0.4`
+- 修复后：`api.telegram.org` → `149.154.166.110`、`telegram.org`/`t.me` → `149.154.167.99`
+- 三个域名 HTTPS 均 `ssl_verify_result=0`；Clash 用 `PUT /configs?force=true` 热加载，未重启、未断网
+- 网关侧 22:02 之后 0 次 `channel exited`
+
 # 变更记录（2026-11-28）：上游换 `owrt` 分支 + Tailscale 整套 + 美国优先
 
 **背景**：两件事一起做。

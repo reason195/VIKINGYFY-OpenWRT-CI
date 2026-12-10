@@ -22,3 +22,11 @@
 +.tailscale.com
 +.tailscale.io
 +.tailscale.net
+
+# Telegram：DNS 污染时 api.telegram.org 会落进 fake-ip，TLS 拿到自签证书
+# （26.12.10 实测 DEPTH_ZERO_SELF_SIGNED_CERT → channel exited 后靠备用 IP 恢复）。
++.telegram.org
++.t.me
++.telegram.me
++.telegram-cdn.org
++.cdn-telegram.org

@@ -189,4 +189,21 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
   YAML.dump(data, path)
 ' "$CONFIG_FILE" 2>/dev/null || true
 
+# Telegram 域名必须拿真实 IP：DNS 污染下 api.telegram.org 解析成 fake-ip，
+# TLS 校验拿到自签证书（26.12.10 实测 DEPTH_ZERO_SELF_SIGNED_CERT，
+# Telegram 通道 channel exited，靠备用 API IP 才恢复）。只修解析，不改路由：
+# Telegram 目标 IP 在境外，仍由规则集走代理。
+ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
+  path = ARGV[0]
+  data = YAML.load_file(path)
+  dns = data["dns"]
+  if dns.is_a?(Hash)
+    filter = (dns["fake-ip-filter"] ||= [])
+    %w[+.telegram.org +.t.me +.telegram.me +.telegram-cdn.org +.cdn-telegram.org].each do |d|
+      filter << d unless filter.include?(d)
+    end
+  end
+  YAML.dump(data, path)
+' "$CONFIG_FILE" 2>/dev/null || true
+
 exit 0

@@ -255,7 +255,7 @@ check('dns.respect-rules', dns['respect-rules'] == true)
 check('dns.nameserver', Array(dns['nameserver']) == ['https://dns.cloudflare.com/dns-query', 'https://dns.google/dns-query'])
 check('dns.default-nameserver', Array(dns['default-nameserver']) == ['119.29.29.29', '223.5.5.5'])
 fake = Array(dns['fake-ip-filter'])
-fake_need = ['+.tohno-0.top', '+.de5.net', '+.github.com', '+.jsdelivr.net', '+.duckdns.org',
+fake_need = ['+.tohno-0.top', '+.de5.net', '+.github.com', '+.jsdelivr.net', '+.duckdns.org', '+.telegram.org',
              '+.tailscale.com', '+.tailscale.io', '+.tailscale.net']
 check('dns.fake-ip-filter', fake_need.all? { |d| fake.include?(d) })
 policy = dns['nameserver-policy'] || {}
