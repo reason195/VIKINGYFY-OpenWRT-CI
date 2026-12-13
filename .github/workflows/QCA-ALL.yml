@@ -6,14 +6,13 @@ name: QCA-ALL
 
 #CI计划
 on:
-  #自动编译：每天 00:17（北京时间）检查上游源码是否有更新，无更新则跳过编译。
-  #为什么是午夜且错开整点：GitHub schedule 是 best-effort，实测延迟 2h20m~5h49m
-  #（26.11.19 计划 04:00、实际 09:49 才启动），叠加流水线自身约 2h13m，原 04:00 的
-  #release 落在 11:15~12:02，全部晚于路由器 10:07 的 auto_upgrade 窗口，设备永远刷
-  #前一天的固件（实机 buffy-version 停在 26.11.18，当天已有 26.11.19）。提前 4 小时，
-  #按最差 8h 总耗时约 08:00 出 release，当天即可刷入；分钟避开 :00（整点排队最严重）。
+  #自动编译：由 hp-g42 的 systemd timer（ci-dispatch.timer）每天 16:20Z（北京
+  #00:20）workflow_dispatch 触发，带 SKIP_IF_NO_UPDATE=true（上游无更新则跳过）。
+  #GitHub 原生 schedule 漂移无上界：实测计划 16:17Z 会漂到 06:24Z/08:11Z（北京
+  #14~16 点）才触发，白天出包赶不上路由器 10:07 的 auto_upgrade 窗口，设备反而
+  #慢一天。故删除每日 schedule，仅保留每周日一次兜底（外部 timer 长期失效时用）。
   schedule:
-    - cron: '17 16 * * *'
+    - cron: '17 16 * * 0'
   #手动编译
   workflow_dispatch:
     inputs:
