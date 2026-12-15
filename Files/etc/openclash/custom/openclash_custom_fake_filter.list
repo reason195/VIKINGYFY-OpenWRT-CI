@@ -30,3 +30,12 @@
 +.telegram.me
 +.telegram-cdn.org
 +.cdn-telegram.org
+
+# OpenClaw 模型目录：SSRF 防护拒绝 198.18.x，必须真实 IP
++.catalog.openclaw.ai
+# 小米路由/米家管理面与 Apple 推送：fake-ip 会让设备管理与推送失败
++.miwifi.com
++.market.xiaomi.com
++.push.apple.com
+# 容器镜像仓库：fake-ip 下 docker pull 直接失败
++.docker.io

@@ -21,6 +21,17 @@ Telegram 目标 IP 在境外，仍按规则集走代理；**没有**加 `DIRECT`
 - 三个域名 HTTPS 均 `ssl_verify_result=0`；Clash 用 `PUT /configs?force=true` 热加载，未重启、未断网
 - 网关侧 22:02 之后 0 次 `channel exited`
 
+## 追加（同日）：把实机已有的其余 fake-ip 白名单条目补进构建
+
+实机 `/etc/openclash/custom/openclash_custom_fake_filter.list` 与 `MihomoPro.yaml` 里还有几条仓库没有的条目，本次一并补齐，避免刷机后丢失：
+
+- `+.catalog.openclaw.ai` —— OpenClaw 模型目录，SSRF 防护会拒绝 198.18.x
+- `+.miwifi.com`、`+.market.xiaomi.com` —— 小米路由/米家管理面
+- `+.push.apple.com` —— Apple 推送
+- `+.docker.io` —— 容器镜像仓库（fake-ip 下 pull 直接失败）
+
+同样进 list、overwrite hook 注入、`verify_flash.py` 断言三处。
+
 # 变更记录（2026-11-28）：上游换 `owrt` 分支 + Tailscale 整套 + 美国优先
 
 **背景**：两件事一起做。

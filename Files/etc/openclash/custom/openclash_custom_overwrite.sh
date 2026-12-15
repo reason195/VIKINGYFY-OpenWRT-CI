@@ -206,4 +206,20 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
   YAML.dump(data, path)
 ' "$CONFIG_FILE" 2>/dev/null || true
 
+
+# 其余必须真实 IP 的域名：OpenClaw 模型目录（SSRF 拒绝 198.18.x）、
+# 小米路由/米家管理面、Apple 推送、容器镜像仓库。fake-ip 下这些全部失效。
+ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
+  path = ARGV[0]
+  data = YAML.load_file(path)
+  dns = data["dns"]
+  if dns.is_a?(Hash)
+    filter = (dns["fake-ip-filter"] ||= [])
+    %w[+.catalog.openclaw.ai +.miwifi.com +.market.xiaomi.com +.push.apple.com +.docker.io].each do |d|
+      filter << d unless filter.include?(d)
+    end
+  end
+  YAML.dump(data, path)
+' "$CONFIG_FILE" 2>/dev/null || true
+
 exit 0
