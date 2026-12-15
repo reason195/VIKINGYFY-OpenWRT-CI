@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout Projects
-        uses: actions/checkout@main
+        uses: actions/checkout@v7
         with:
           # 完整克隆本仓库历史，release 提交变更统计（git log PREV_TAG..HEAD）依赖完整历史
           fetch-depth: 0
@@ -109,7 +109,7 @@ jobs:
           sudo -E apt -yqq autoclean
           sudo -E apt -yqq clean
           sudo -E apt -yqq install dos2unix libfuse-dev file
-          sudo bash -c 'bash <(curl -sL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+          sudo bash -c 'bash <(curl -fsSL --retry 3 --retry-all-errors https://build-scripts.immortalwrt.org/init_build_environment.sh)'
           sudo -E systemctl daemon-reload
           sudo -E timedatectl set-timezone "Asia/Shanghai"
 
@@ -148,12 +148,13 @@ jobs:
 
       - name: Check Scripts
         run: |
-          find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
+          find ./ -not -path './.git/*' -not -path './wrt/*' -type f -iregex '.*\.\(txt\|sh\)$' -exec dos2unix {} +
+          find ./Scripts -type f -iname '*.sh' -exec chmod +x {} +
 
       - name: Check Caches
         id: check-cache
         if: env.WRT_TEST != 'true'
-        uses: actions/cache@main
+        uses: actions/cache@v6
         with:
           key: ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}-${{env.WRT_HASH}}
           restore-keys: ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}
@@ -180,9 +181,9 @@ jobs:
           fi
 
           if ${{steps.check-cache.outputs.cache-hit != 'true'}}; then
-            CACHE_LIST=$(gh cache list --key "$WRT_CONFIG-$WRT_INFO" | cut -f 1)
+            CACHE_LIST=$(gh cache list --key "$WRT_CONFIG-$WRT_INFO" 2>/dev/null | cut -f 1 || true)
             for CACHE_KEY in $CACHE_LIST; do
-              gh cache delete $CACHE_KEY
+              gh cache delete "$CACHE_KEY" || true
             done
 
             echo "caches cleanup done!"
@@ -277,22 +278,20 @@ jobs:
           cp -f ./.config ./upload/Config-"$WRT_CONFIG"-"$WRT_DATE".txt
 
           if [[ $WRT_TEST != 'true' ]]; then
-            echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
-            echo "WRT_LIST=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^luci-(app|theme)[^ ]*' {} \; | tr '\n' ' ')" >> $GITHUB_ENV
+            echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -m 1 -oP '^kernel - \K[\d\.]+' {} \; | head -n 1)" >> $GITHUB_ENV
+            echo "WRT_LIST=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^luci-(app|theme)[^ ]*' {} \; | sort -u | tr '\n' ' ')" >> $GITHUB_ENV
 
             find ./bin/targets/ -iregex ".*\(buildinfo\|json\|sha256sums\|packages\)$" -exec rm -rf {} +
 
             for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_TARGET*") ; do
-              EXT=$(basename $FILE | cut -d '.' -f 2-)
-              NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_TARGET\).*")
+              EXT=$(basename "$FILE" | cut -d '.' -f 2-)
+              NAME=$(basename "$FILE" | cut -d '.' -f 1 | grep -io "\($WRT_TARGET\).*")
               # 产物名简化：去掉 组织/分支/WIFI 冗余段，保留 目标-设备-类型-日期
               NEW_FILE="$NAME"-"$WRT_DATE"."$EXT"
-              mv -f $FILE ./upload/$NEW_FILE
+              mv -f "$FILE" "./upload/$NEW_FILE"
             done
 
             find ./bin/targets/ -type f -exec mv -f {} ./upload/ \;
-
-            make clean -j$(nproc)
           fi
 
       - name: Generate Release Changelog
@@ -302,22 +301,22 @@ jobs:
           # 列出本仓库（CI 配置）自上一个同配置 release 以来的提交，使描述随每次发布更新
           git fetch --tags --force origin >/dev/null 2>&1 || true
           PREV_TAG=$(gh release list --limit 30 --json tagName -q '.[].tagName' 2>/dev/null \
-            | grep "^$WRT_CONFIG-$WRT_INFO-$WRT_BRANCH-" | head -1)
+            | grep -m 1 "^$WRT_CONFIG-$WRT_INFO-$WRT_BRANCH-" || true)
           if [ -n "$PREV_TAG" ]; then
-            CHANGES=$(git log --oneline "$PREV_TAG"..HEAD 2>/dev/null | head -30)
+            CHANGES=$(git log -n 30 --oneline "$PREV_TAG"..HEAD 2>/dev/null || true)
             if [ -n "$CHANGES" ]; then
-              echo "WRT_CHANGES<<EOF" >> $GITHUB_ENV
+              echo "WRT_CHANGES<<EOF_WRT_CHANGES" >> $GITHUB_ENV
               echo "$CHANGES" >> $GITHUB_ENV
-              echo "EOF" >> $GITHUB_ENV
+              echo "EOF_WRT_CHANGES" >> $GITHUB_ENV
             else
               echo "WRT_CHANGES=（与上次发布相比无新提交）" >> $GITHUB_ENV
             fi
             # 上游源码提交数统计：从上一个 release 正文读上次构建的上游哈希，
             # 用 compare API 算出本次构建较上次多几个上游提交（无法对比时留空）
             PREV_SHA=$(gh release view "$PREV_TAG" --json body -q .body 2>/dev/null \
-              | grep -oP '(?<=提交：)[0-9a-f]+' | head -n 1)
+              | grep -m 1 -oP '(?<=提交：)[0-9a-f]+' || true)
             if [ -n "$PREV_SHA" ] && [ -n "$WRT_HASH" ] && [ "$PREV_SHA" != "$WRT_HASH" ]; then
-              N=$(gh api "repos/$WRT_SOURCE/compare/$PREV_SHA...$WRT_HASH" --jq '.ahead_by' 2>/dev/null)
+              N=$(gh api "repos/$WRT_SOURCE/compare/$PREV_SHA...$WRT_HASH" --jq '.ahead_by' 2>/dev/null || true)
               case "$N" in
                 ''|*[!0-9]*) echo "WRT_UPSTREAM_NOTE=" >> $GITHUB_ENV ;;
                 *) echo "WRT_UPSTREAM_NOTE=（较上次构建上游 +${N} 提交）" >> $GITHUB_ENV ;;
@@ -344,7 +343,7 @@ jobs:
 
       - name: Upload Config (TEST)
         if: env.WRT_TEST == 'true'
-        uses: actions/upload-artifact@main
+        uses: actions/upload-artifact@v7
         with:
           name: Config-${{env.WRT_CONFIG}}-${{env.WRT_DATE}}
           path: ./wrt/upload/
@@ -362,7 +361,7 @@ jobs:
 
       - name: Release Firmware
         if: env.WRT_TEST != 'true'
-        uses: softprops/action-gh-release@master
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_DATE}}
           files: ./wrt/upload/*.*

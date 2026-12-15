@@ -51,26 +51,38 @@ else
 fi
 
 # ---- 2. 核心进程 + external-controller 就绪（最长 5 分钟） ----
-WAIT=0
-while [ "$WAIT" -lt 300 ] && ! openclash_ready "$CN_PORT"; do
-	sleep 10
-	WAIT=$((WAIT + 10))
-done
-if openclash_ready "$CN_PORT"; then
-	log "controller ready (after ${WAIT}s)"
-else
-	log "ERROR: OpenClash 核心/控制器在 ${WAIT}s 内未就绪"
-	FAIL=1
+if [ "$FAIL" -eq 0 ]; then
+	WAIT=0
+	READY=0
+	while [ "$WAIT" -lt 300 ]; do
+		if openclash_ready "$CN_PORT"; then
+			READY=1
+			break
+		fi
+		sleep 10
+		WAIT=$((WAIT + 10))
+	done
+	if [ "$READY" -eq 1 ]; then
+		log "controller ready (after ${WAIT}s)"
+	else
+		log "ERROR: OpenClash 核心/控制器在 ${WAIT}s 内未就绪"
+		FAIL=1
+	fi
 fi
 
 # ---- 3. 代理链路 204（端到端：路由器自身流量经 clash；兜底显式代理端口） ----
 if [ "$FAIL" -eq 0 ]; then
 	WAIT=0
-	while [ "$WAIT" -lt 300 ] && ! proxy_204; do
+	OK204=0
+	while [ "$WAIT" -lt 300 ]; do
+		if proxy_204; then
+			OK204=1
+			break
+		fi
 		sleep 15
 		WAIT=$((WAIT + 15))
 	done
-	if proxy_204; then
+	if [ "$OK204" -eq 1 ]; then
 		log "proxy 204 OK (after ${WAIT}s)"
 	else
 		log "ERROR: 代理链路 204 失败（${WAIT}s），流量可能未接管"

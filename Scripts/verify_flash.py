@@ -24,13 +24,17 @@
 # 退出码：0 = 固件一致性全部通过；1 = 存在不一致（运行时漂移不计入）。
 
 import argparse
+import errno
 import os
 import re
 import shlex
 import subprocess
 import sys
 
-import paramiko
+try:
+    import paramiko
+except ImportError:
+    paramiko = None
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # 避免 Windows GBK 控制台崩溃
@@ -47,12 +51,17 @@ SKIP_ON_ROUTER = {
     "etc/uci-defaults/93-buffy-openclash.sh",
     "etc/uci-defaults/94-buffy-credentials.sh",
     "etc/uci-defaults/96-tailscale-panel-fix.sh",
+    "etc/uci-defaults/97-maofan-theme.sh",
 }
 
 # 构建期会与软件包默认配置合并/追加的文件：路由器上可能多出重复块或追加的包用户行。
 # 比对方式退化为「本地每一行须按序出现在路由器文件中」（见 line_subset）。
 MERGE_FILES = {
     "etc/shadow",  # 构建时追加 avahi/ntp/dbus/dnsmasq/logd/sing-box/ubus 等包用户
+    # 构建时 Scripts/openclash_sub_domains.py 从 MihomoPro.yaml 推导订阅域名后追加，
+    # 路由器侧比仓库多出自动生成的尾部条目（本地行仍按序全部就位）。
+    "etc/openclash/custom/openclash_custom_fake_filter.list",
+    "etc/openclash/custom/openclash_custom_domain_dns_policy.list",
 }
 
 # 连接管理：全程复用一条会话，但刚刷机重启后路由器 SSH/网络可能抖动导致会话死亡，
@@ -98,11 +107,20 @@ def local_bytes(files_dir: str, rel: str) -> bytes:
 
 
 def router_bytes(path: str):
-    try:
-        with ssh_sftp().open(path, "rb") as f:
-            return f.read()
-    except IOError:
-        return None
+    for attempt in range(2):
+        try:
+            with ssh_sftp().open(path, "rb") as f:
+                return f.read()
+        except IOError as ex:
+            if getattr(ex, "errno", None) == errno.ENOENT:
+                return None
+            # 非 ENOENT（如 SFTP 通道中断）：强制重连一次后再试
+            _SSH["sftp"] = None
+            if attempt == 0:
+                ssh_cli(force=True)
+            else:
+                return None
+    return None
 
 
 def git_index_mode(files_dir: str, rel: str):
@@ -158,7 +176,9 @@ def compare_file(files_dir: str, rel: str):
             extra = len(rt) - len(lt)
             return "OK(合并)", f"本地 {len(lt)} 行全部就位" + (f"，路由器多 {extra} 行（包默认追加）" if extra > 0 else "")
         missing = [x for x in lt if x not in rt]
-        return "FAIL(合并)", "缺失行: " + " | ".join(x[:60] for x in missing[:5])
+        if missing:
+            return "FAIL(合并)", "缺失行: " + " | ".join(x[:60] for x in missing[:5])
+        return "FAIL(合并)", "行顺序不一致（所有本地行均存在但相对顺序不符）"
 
     lt = lb.decode("utf-8", "replace")
     rt = rb.decode("utf-8", "replace")
@@ -288,8 +308,9 @@ want_first = us ? '美国优先' : '自动选择'
 check('proxy-groups.default-first', default && Array(default['proxies']).first == want_first)
 auto_ok = auto && auto['type'] == 'url-test' && auto['include-all'] == true && auto['filter'].to_s.include?('DIRECT') && auto['filter'].to_s.include?('REJECT')
 check('proxy-groups.auto-select', auto_ok)
+us_proxies = us ? Array(us['proxies']) : []
 us_ok = us.nil? || (us['type'] == 'fallback'
-                    && Array(us['proxies']) == ['美国自动', '自动选择']
+                    && (us_proxies == ['美国自动', '自动选择'] || us_proxies == ['美国自动', '自动选择', '备用策略'])
                     && us['url'].to_s.start_with?('http'))
 check('proxy-groups.us-first', us_ok)
 puts 'CHECK_COMPLETE'
@@ -433,7 +454,7 @@ def check_uci_defaults():
                     f"/etc/rc.d/S99buffy-credentials 软链={'✓' if link_ok == 'ok' else '✗'}"
                     "（应由 94-buffy-credentials.sh enable 建立）"))
 
-    # 96-tailscale-panel-fix.sh：helper 补丁（tailscale0 IPv4 + exit-code）+ fw4 SNAT include 注册
+    # 96-tailscale-panel-fix.sh：helper 补丁（tailscale0 IPv4 + exit-code）+ fw4 SNAT include 注册 + 日志页 ACL
     ts = uci_dump("tailscale")
     ts_en = ts.get("tailscale.settings.enabled")
     ts_dns = ts.get("tailscale.settings.accept_dns")
@@ -444,14 +465,26 @@ def check_uci_defaults():
     snat_type = d.get("firewall.ts_snat.type")
     snat_path = d.get("firewall.ts_snat.path")
     helper, _ = run("grep -c 'TS_IP4=' /usr/sbin/tailscale_helper 2>/dev/null", timeout=10)
+    snat_exec, _ = run("test -x /etc/fw4-ts-snat.sh && echo ok", timeout=10)
+    acl_ok_out, _ = run("grep -q '/usr/libexec/logread-ubox' /usr/share/rpcd/acl.d/luci-app-tailscale.json 2>/dev/null && echo ok", timeout=10)
     ts_ok = ts_en == "1" and ts_dns == "0" and "192.168.1.0/24" in ts_routes
-    snat_ok = snat_type == "script" and snat_path == "/etc/fw4-ts-snat.sh"
+    snat_ok = snat_type == "script" and snat_path == "/etc/fw4-ts-snat.sh" and snat_exec == "ok"
     helper_ok = helper.strip() not in ("", "0")
-    ok = ts_ok and snat_ok and helper_ok
+    acl_ok = acl_ok_out == "ok"
+    ok = ts_ok and snat_ok and helper_ok and acl_ok
     results.append(("96-tailscale-panel-fix.sh", ok,
-                    "helper 已补 IPv4、SNAT include 已注册、tailscale 开关/路由正确" if ok else
+                    "helper 已补 IPv4、SNAT include 已注册、ACL/路由正确" if ok else
                     f"enabled={ts_en!r} accept_dns={ts_dns!r} routes={ts_routes!r} "
-                    f"ts_snat={snat_type!r}:{snat_path!r} helper补丁={'✓' if helper_ok else '✗'}"))
+                    f"ts_snat={snat_type!r}:{snat_path!r}(exec={'✓' if snat_exec == 'ok' else '✗'}) "
+                    f"helper补丁={'✓' if helper_ok else '✗'} acl={'✓' if acl_ok else '✗'}"))
+
+    # 97-maofan-theme.sh：MaoFan 主题已激活
+    luci = uci_dump("luci")
+    theme_base = luci.get("luci.main.mediaurlbase")
+    theme_reg = luci.get("luci.themes.Maofan")
+    ok = theme_base == "/luci-static/maofan" and theme_reg == "/luci-static/maofan"
+    results.append(("97-maofan-theme.sh", ok,
+                    f"mediaurlbase={theme_base!r} Maofan={theme_reg!r}"))
 
     return results
 

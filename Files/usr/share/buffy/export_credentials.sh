@@ -14,6 +14,7 @@
 # 退出码：0 = 快照已就绪（含「内容未变无需重写」）；1 = uci 里读不到任何凭据
 #         （OpenClash 未安装，或包的 uci-defaults 尚未执行）。
 
+umask 077
 CRED_FILE="/etc/openclash-credentials.txt"
 TMP_FILE="/tmp/.openclash-credentials.$$"
 

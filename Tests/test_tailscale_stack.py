@@ -59,11 +59,15 @@ class TailscaleStackTest(unittest.TestCase):
         text = FIX.read_text(encoding="utf-8")
         # 没装面板时不得报错（只是跳过）
         self.assertIn("[ -x /usr/sbin/tailscale_helper ] || exit 0", text)
-        self.assertIn("sed -i '/^exit 0$/d' /usr/sbin/tailscale_helper", text)
+        self.assertIn("sed -i '${/^exit 0$/d;}' /usr/sbin/tailscale_helper", text)
         self.assertIn("TS_IP4=", text)
         self.assertIn("uci set firewall.ts_snat=include", text)
+        self.assertIn("uci set firewall.ts_snat.fw4_compatible='1'", text)
         self.assertIn("/etc/fw4-ts-snat.sh", text)
-        self.assertIn('"/sbin/logread": [ "read" ]', text)
+        # ACL 补丁已迁移至覆盖层 Files/usr/share/rpcd/acl.d/luci-app-tailscale.json（由 test_tailscale_acl.py 校验）
+        acl_file = ROOT / "Files/usr/share/rpcd/acl.d/luci-app-tailscale.json"
+        self.assertTrue(acl_file.is_file())
+        self.assertIn('"/usr/libexec/logread-ubox"', acl_file.read_text(encoding="utf-8"))
         self.assertNotIn("bypass_gateway", text)
         for script in (SNAT, FIX):
             result = subprocess.run([shutil.which("sh"), "-n", str(script)], capture_output=True)

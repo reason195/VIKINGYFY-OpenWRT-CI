@@ -15,5 +15,5 @@
 
 nft list chain inet fw4 srcnat >/dev/null 2>&1 || exit 0
 nft list chain inet fw4 srcnat 2>/dev/null | grep -q '100.64.0.0/10 masquerade' && exit 0
-nft add rule inet fw4 srcnat oifname "br-lan" ip saddr 100.64.0.0/10 masquerade 2>/dev/null
+nft add rule inet fw4 srcnat iifname "tailscale0" oifname "br-lan" ip saddr 100.64.0.0/10 masquerade 2>/dev/null
 exit 0

@@ -104,6 +104,18 @@ set)
 	drop_prefix "$k=" || true
 	printf '%s=%s\n' "$k" "$v" >>"$st"
 	;;
+add_list)
+	[ $# -eq 1 ] || { echo "Error: Invalid command line argument: $2" >&2; exit 255; }
+	arg="$1"
+	case "$arg" in *=*) ;; *) echo "Error: unterminated string" >&2; exit 255 ;; esac
+	k="${arg%%=*}"; v="${arg#*=}"
+	parse_key "$k"
+	if [ -n "$IDX" ]; then
+		name=$(sec_name "$TYPE" "$IDX") || exit 1
+		k="${PKG}.${name}${OPT}"
+	fi
+	printf '%s=%s\n' "$k" "$v" >>"$st"
+	;;
 add)
 	[ "${1:-}" = "openclash" ] && [ -n "${2:-}" ] || exit 1
 	_n=$(tr -dc 0-9 <"$SBX_SEQ")
@@ -308,6 +320,7 @@ sh "$SBX/93-module.sh"
 check_eq "退出码 0" "0" "$?"
 check_eq "模块已登记" "OC_SelfHeal_AntiLeak" "$(uci -q get 'openclash.@config_overwrite[0].name')"
 check_eq "模块类型 file" "file" "$(uci -q get 'openclash.@config_overwrite[0].type')"
+check_eq "模块适用范围 all" "all" "$(uci -q get 'openclash.@config_overwrite[0].config')"
 check_eq "模块已启用" "1" "$(uci -q get 'openclash.@config_overwrite[0].enable')"
 check_eq "模块 order" "1" "$(uci -q get 'openclash.@config_overwrite[0].order')"
 MODULE_LINES=$(wc -l <"$UCI_STATE")

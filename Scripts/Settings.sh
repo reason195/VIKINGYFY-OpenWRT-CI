@@ -23,7 +23,7 @@ if [ -n "$LUCI_STATUS_JS" ] && ! grep -Fq "/ $WRT_MARK-$WRT_DATE" $LUCI_STATUS_J
 	exit 1
 fi
 
-WIFI_SH=$(find ./target/linux/{mediatek/filogic,qualcommax}/base-files/etc/uci-defaults/ -type f -name "*set-wireless.sh" 2>/dev/null)
+WIFI_SH=$(find ./target/linux/{mediatek/filogic,qualcommax}/base-files/etc/uci-defaults/ -type f -name "*set-wireless.sh" 2>/dev/null | head -n 1)
 WIFI_UC="./package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc"
 if [ -f "$WIFI_SH" ]; then
 	#修改WIFI名称
@@ -92,10 +92,14 @@ if [ -d "$GITHUB_WORKSPACE/Files" ]; then
 	mkdir -p ./files
 	cp -rf $GITHUB_WORKSPACE/Files/. ./files/
 	#敏感文件权限修正（git 只保留可执行位，需恢复 0600）
-	chmod 600 ./files/etc/shadow ./files/etc/ppp/chap-secrets ./files/etc/buffy-notify.conf 2>/dev/null
-	#脚本执行位兜底：cron 直接执行这些脚本，git 索引漏 644 会烤进固件导致静默失败（rc=126 无告警）；
-	#acme dnsapi 插件同理由 source/直接执行两种加载方式，一并兜底
-	chmod +x ./files/usr/share/buffy/*.sh ./files/usr/lib/acme/client/dnsapi/*.sh 2>/dev/null
+	for _secfile in ./files/etc/shadow ./files/etc/ppp/chap-secrets ./files/etc/buffy-notify.conf; do
+		[ -f "$_secfile" ] && chmod 600 "$_secfile"
+	done
+	#脚本执行位兜底：cron / fw4 include / init / openclash 钩子 / uci-defaults 直接执行，
+	#git 索引漏 644 会烤进固件导致静默失败（rc=126 无告警）；acme dnsapi 插件一并兜底
+	chmod +x ./files/usr/share/buffy/*.sh ./files/usr/lib/acme/client/dnsapi/*.sh \
+		./files/etc/init.d/* ./files/etc/fw4-*.sh ./files/etc/rc.local \
+		./files/etc/openclash/custom/*.sh ./files/etc/uci-defaults/*.sh 2>/dev/null || true
 fi
 
 #固件版本标识：写入本次构建的 release tag，供路由器端 auto_upgrade.sh 在 last_tag 丢失
@@ -168,27 +172,34 @@ inject_secret "SINGBOX_SS_PASSWORD" "$SINGBOX_SS_PASSWORD" 0
 # 建议在 Tailscale 后台建 Reusable（不带 Ephemeral）的 key：重刷/换机不会留下孤立节点。
 inject_secret "TAILSCALE_AUTHKEY" "$TAILSCALE_AUTHKEY" 0
 
-#root 密码：生成 crypt 哈希写入 shadow（与 OpenWrt 默认 $5$ 格式一致）
+#root 密码：生成 crypt 哈希写入 shadow（与 OpenWrt 默认 $5$ 格式一致；经 stdin 传密防前导 '-' 被当作参数）
 if [ -n "$ROUTER_ROOT_PASSWORD" ]; then
-	ROOT_HASH=$(openssl passwd -5 "$ROUTER_ROOT_PASSWORD")
-	if [ -n "$ROOT_HASH" ]; then
-		python3 - "$ROOT_HASH" <<'PYEOF'
+	ROOT_HASH=$(printf '%s\n' "$ROUTER_ROOT_PASSWORD" | openssl passwd -5 -stdin)
+	if [ -z "$ROOT_HASH" ]; then
+		echo "ERROR: openssl passwd -5 生成 root 密码哈希失败，终止构建！"
+		exit 1
+	fi
+	python3 - "$ROOT_HASH" <<'PYEOF' || exit 1
 import sys, pathlib
 h = sys.argv[1]
 p = pathlib.Path("./files/etc/shadow")
 s = p.read_text(encoding="utf-8")
 out = []
+replaced = False
 for line in s.splitlines():
     if line.startswith("root:"):
         parts = line.split(":")
         # parts[0]=root, parts[1]=旧哈希, parts[2:]=:20646:0:99999:7:::
         out.append("root:" + h + ":" + ":".join(parts[2:]))
+        replaced = True
     else:
         out.append(line)
+if not replaced:
+    print("ERROR: ./files/etc/shadow 中未找到 root: 行", file=sys.stderr)
+    sys.exit(1)
 p.write_text("\n".join(out) + "\n", encoding="utf-8")
 print("injected ROUTER_ROOT_PASSWORD -> shadow")
 PYEOF
-	fi
 else
 	echo "ERROR: 缺少必需的 GitHub Secret: ROUTER_ROOT_PASSWORD（请在仓库 Settings → Secrets 中配置）"
 	exit 1

@@ -17,20 +17,30 @@ REPORT=""
 # 公共函数（log/notify/resolve/cert_expires_within 等）
 . /usr/share/buffy/lib-buffy.sh
 
-ok()  { PASS=$((PASS + 1)); REPORT="${REPORT}[OK]   $1\n"; log "[OK]   $1"; echo "[OK]   $1"; }
-bad() { FAIL=$((FAIL + 1)); REPORT="${REPORT}[FAIL] $1\n"; log "[FAIL] $1"; echo "[FAIL] $1"; }
-warn(){ REPORT="${REPORT}[WARN] $1\n"; log "[WARN] $1"; echo "[WARN] $1"; }
+ok()  { PASS=$((PASS + 1)); REPORT="${REPORT}[OK]   $1
+"; log "[OK]   $1"; echo "[OK]   $1"; }
+bad() { FAIL=$((FAIL + 1)); REPORT="${REPORT}[FAIL] $1
+"; log "[FAIL] $1"; echo "[FAIL] $1"; }
+warn(){ REPORT="${REPORT}[WARN] $1
+"; log "[WARN] $1"; echo "[WARN] $1"; }
 
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 204800 ]; then : > "$LOG"; fi
 log "=== health_check: start ==="
 
 # ---- 1. WAN 连通性 ----
 if ip -4 route show default 2>/dev/null | grep -q 'default'; then
 	ok "IPv4 默认路由存在"
-	GW=$(ip -4 route show default 2>/dev/null | awk '/default/ {print $3; exit}')
+	GW=$(ip -4 route show default 2>/dev/null | awk '/^default / {for(i=1;i<NF;i++) if($i=="via"){print $(i+1); exit}}')
+	if [ -z "$GW" ]; then
+		# PPPoE 点对点默认路由形如 "default dev pppoe-wan scope link"（无 via 字段），从 peer 地址提取网关
+		GW=$(ip -4 addr show dev pppoe-wan 2>/dev/null | awk '/peer / {for(i=1;i<NF;i++) if($i=="peer"){split($(i+1),a,"/"); print a[1]; exit}}')
+	fi
 	if [ -n "$GW" ] && ping -4 -c 1 -W 2 "$GW" >/dev/null 2>&1; then
 		ok "IPv4 网关可达 ($GW)"
+	elif [ -z "$GW" ]; then
+		warn "IPv4 默认路由无 via/peer 地址，跳过网关直 ping"
 	else
-		bad "IPv4 网关不可达"
+		bad "IPv4 网关不可达 ($GW)"
 	fi
 else
 	bad "IPv4 默认路由缺失"
@@ -116,6 +126,8 @@ if [ -n "$FALLBACK" ]; then
 	bad "dnsmasq 存在直连兜底上游 ($FALLBACK)，存在 DNS 泄漏风险"
 elif grep -q '^server=127.0.0.1#7874$' /tmp/etc/dnsmasq.conf.* 2>/dev/null; then
 	ok "dnsmasq 唯一上游已锁定为 127.0.0.1#7874（无外部直连兜底）"
+elif [ "$(uci -q get openclash.config.enable 2>/dev/null)" = "0" ] && [ ! -f /etc/.openclash-start-failed ]; then
+	warn "OpenClash 已手动停用，跳过 dnsmasq 7874 上游检查"
 else
 	bad "dnsmasq 未指向 127.0.0.1#7874"
 fi
@@ -146,8 +158,8 @@ fi
 
 FORWARD=""
 i=0
-while [ -n "$(uci -q get firewall.@zone[$i].name 2>/dev/null)" ]; do
-	if [ "$(uci -q get firewall.@zone[$i].name)" = "wan" ]; then
+while [ -n "$(uci -q get firewall.@zone[$i] 2>/dev/null)" ]; do
+	if [ "$(uci -q get firewall.@zone[$i].name 2>/dev/null)" = "wan" ]; then
 		FORWARD=$(uci -q get firewall.@zone[$i].forward)
 		break
 	fi
@@ -189,7 +201,7 @@ fi
 # ---- 汇总 ----
 log "=== health_check: done (PASS=$PASS FAIL=$FAIL) ==="
 if [ "$FAIL" -gt 0 ]; then
-	notify "路由器体检异常" "$(printf '%b' "$REPORT" | head -c 2000)"
+	notify "路由器体检异常" "$(printf '%s' "$REPORT" | head -n 40)"
 	exit 1
 fi
 exit 0

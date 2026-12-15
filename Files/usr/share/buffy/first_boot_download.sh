@@ -34,14 +34,26 @@ if [ ! -f "$CONF" ]; then
 	log "未检测到 OpenClash 配置 ($CONF)，跳过首启引导"
 	exit 0
 fi
+if [ "$(uci -q get openclash.config.enable 2>/dev/null)" = "0" ] && [ ! -f /etc/.openclash-start-failed ]; then
+	log "OpenClash 已手动停用（enable=0），跳过首启引导"
+	exit 0
+fi
+
+CN_PORT=$(uci -q get openclash.config.cn_port 2>/dev/null)
+case "$CN_PORT" in ''|*[!0-9]*) CN_PORT=9090 ;; esac
 
 # ---- 1. 等待 OpenClash 启动完成（核心进程 + 控制端口就绪），最长 10 分钟 ----
 WAIT=0
-while [ "$WAIT" -lt 600 ] && ! openclash_ready; do
+READY=0
+while [ "$WAIT" -lt 600 ]; do
+	if openclash_ready "$CN_PORT"; then
+		READY=1
+		break
+	fi
 	sleep 10
 	WAIT=$((WAIT + 10))
 done
-if ! openclash_ready; then
+if [ "$READY" -ne 1 ]; then
 	log "ERROR: OpenClash not ready within ${WAIT}s, give up and retry on next boot"
 	exit 1
 fi

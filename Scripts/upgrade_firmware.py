@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -33,7 +34,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import paramiko
+try:
+    import paramiko
+except ImportError:
+    paramiko = None
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # 避免 Windows GBK 控制台崩溃
@@ -65,28 +69,31 @@ def progress(msg):
     sys.stdout.flush()
 
 
-def fetch_releases(repo):
-    """拉取最近的 release 列表（优先 gh，回退匿名 API）。"""
+def fetch_releases(repo, tag=None):
+    """拉取最近的 release 列表（指定 tag 时优先直取该 tag，避免漏掉 10 条之外的历史版本）。"""
+    path = f"repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}" if tag else f"repos/{repo}/releases?per_page=10"
     if shutil.which("gh"):
         try:
             r = subprocess.run(
-                ["gh", "api", f"repos/{repo}/releases?per_page=10"],
+                ["gh", "api", path],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
             )
             if r.returncode == 0 and (r.stdout or "").strip():
-                return json.loads(r.stdout)
+                data = json.loads(r.stdout)
+                return [data] if isinstance(data, dict) else data
             log(f"[warn] gh api 失败（rc={r.returncode}），回退匿名 API：{r.stderr.strip()[:160]}")
         except Exception as ex:
             log(f"[warn] 无法调用 gh，回退匿名 API：{ex}")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     req = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/releases?per_page=10",
+        f"https://api.github.com/{path}",
         headers={"Accept": "application/vnd.github+json", "User-Agent": UA},
     )
     if token:
         req.add_header("Authorization", f"token {token}")
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+        data = json.load(r)
+        return [data] if isinstance(data, dict) else data
 
 
 def pick_asset(releases, tag, tag_prefix, device):
@@ -111,40 +118,50 @@ def parse_digest(asset):
 
 
 def _fetch(cand_url, dest, expected_size):
-    """从单个下载源拉取一次，支持断点续传；大小与预期不符时抛异常（防镜像劫持/半包）。"""
+    """从单个下载源拉取一次，支持断点续传；大小与预期不符时删除残片并抛异常（防镜像劫持/半包）。"""
     done = os.path.getsize(dest) if os.path.exists(dest) else 0
-    if expected_size and done >= expected_size:
+    if expected_size and done > expected_size:
+        os.remove(dest)
+        done = 0
+    if expected_size and done == expected_size:
         return
     req = urllib.request.Request(cand_url, headers={"User-Agent": UA})
     if done:
         req.add_header("Range", f"bytes={done}-")
-    with urllib.request.urlopen(req, timeout=60) as r:
-        status = getattr(r, "status", None) or 200
-        total = None
-        cr = r.headers.get("Content-Range") or ""
-        if "/" in cr:
-            try:
-                total = int(cr.rsplit("/", 1)[1])
-            except ValueError:
-                pass
-        if total is None:
-            try:
-                total = int(r.headers.get("Content-Length")) + done
-            except (TypeError, ValueError):
-                pass
-        if done and status != 206:
-            done = 0  # 对端不支持续传，重头下
-        with open(dest, "ab" if done else "wb") as f:
-            while True:
-                chunk = r.read(256 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-                done += len(chunk)
-                if total:
-                    progress(f"  下载中 {done/1048576:.1f}/{total/1048576:.1f} MB ({100*done/total:.0f}%)")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            status = getattr(r, "status", None) or 200
+            if done and status != 206:
+                done = 0  # 对端不支持续传，重头下
+            total = None
+            cr = r.headers.get("Content-Range") or ""
+            if "/" in cr:
+                try:
+                    total = int(cr.rsplit("/", 1)[1])
+                except ValueError:
+                    pass
+            if total is None:
+                try:
+                    total = int(r.headers.get("Content-Length")) + done
+                except (TypeError, ValueError):
+                    pass
+            with open(dest, "ab" if done else "wb") as f:
+                while True:
+                    chunk = r.read(256 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    done += len(chunk)
+                    if total:
+                        progress(f"  下载中 {done/1048576:.1f}/{total/1048576:.1f} MB ({100*done/total:.0f}%)")
+    except urllib.error.HTTPError as ex:
+        if ex.code == 416 and os.path.exists(dest):
+            os.remove(dest)
+        raise
     log("")
     if expected_size and done != expected_size:
+        if os.path.exists(dest):
+            os.remove(dest)
         raise IOError(f"文件大小不符（{done} != {expected_size}），已丢弃该源的数据")
 
 
@@ -157,6 +174,8 @@ def download(url, dest, expected_size=None):
     for i, tpl in enumerate(MIRROR_TEMPLATES):
         cand = tpl.format(url=url)
         tag = "直连" if i == 0 else f"镜像 {urllib.parse.urlsplit(cand).netloc}"
+        if i > 0 and os.path.exists(dest):
+            os.remove(dest)  # 切换镜像时清掉前一源的残片，防跨源拼包污染
         for attempt in range(1, DOWNLOAD_RETRIES + 1):
             try:
                 _fetch(cand, dest, expected_size)
@@ -179,6 +198,8 @@ def ssh_run(cli, cmd, timeout=30):
 
 
 def connect(host, user, password):
+    if paramiko is None:
+        raise RuntimeError("缺少依赖 paramiko，请先运行：pip install paramiko")
     cli = paramiko.SSHClient()
     cli.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     cli.connect(host, username=user, password=password, timeout=10, banner_timeout=10, auth_timeout=10)
@@ -223,7 +244,7 @@ def trigger_sysupgrade(cli, remote, reset):
         o, _ = ssh_run(cli, "cat /tmp/sysupgrade.log 2>/dev/null", timeout=10)
         if o:
             notes.append(o)
-        p, _ = ssh_run(cli, "pgrep -f sysupgrade | head -n1", timeout=10)
+        p, _ = ssh_run(cli, "pgrep -f '[s]ysupgrade' | head -n1", timeout=10)
         if p.isdigit():
             notes.append(f"(sysupgrade 进程运行中 pid={p})")
         elif not o:
@@ -325,9 +346,12 @@ def main():
 
     log(f"== 查询 {args.repo} 最新 release ==")
     try:
-        releases = fetch_releases(args.repo)
+        releases = fetch_releases(args.repo, tag=args.tag)
     except urllib.error.HTTPError as ex:
         log(f"ERROR: 拉取 release 失败：HTTP {ex.code}（匿名 API 可能被限流，请安装并登录 gh，或设 GH_TOKEN）")
+        return 2
+    except (urllib.error.URLError, json.JSONDecodeError, OSError) as ex:
+        log(f"ERROR: 拉取 release 失败：{ex}")
         return 2
     rel, asset = pick_asset(releases, args.tag, args.tag_prefix, args.device)
     if not rel:
@@ -446,8 +470,11 @@ def main():
             try:
                 # 同步路由器侧 auto_upgrade.sh 的版本基线，避免其把当前版本再刷一遍
                 c = connect(args.host, args.user, args.password)
-                ssh_run(c, f"uci set 'auto_upgrade.@auto_upgrade[0].last_tag={rel['tag_name']}'; uci commit auto_upgrade")
-                c.close()
+                try:
+                    kv = shlex.quote(f"auto_upgrade.@auto_upgrade[0].last_tag={rel['tag_name']}")
+                    ssh_run(c, f"uci set {kv}; uci commit auto_upgrade")
+                finally:
+                    c.close()
                 log("✅ 已同步 auto_upgrade.last_tag（auto_upgrade.sh 升级基线）")
             except Exception as ex:
                 log(f"[warn] 基线同步失败（不影响本机使用，仅 auto_upgrade.sh 可能重复升级）：{ex}")

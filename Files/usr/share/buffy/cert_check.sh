@@ -13,7 +13,13 @@ NTFY="https://ntfy.sh/buffy-reason195-cert"
 FULLCHAIN="/etc/ssl/acme/${DOMAIN}.fullchain.crt"
 KEY="/etc/ssl/acme/${DOMAIN}.key"
 FAIL_CNT_FILE="/tmp/acme_fail_count"
+LOCK="/tmp/.cert_check.lock"
 RENEW_WINDOW=1209600   # 14 天（秒）
+
+if command -v flock >/dev/null 2>&1; then
+	exec 9>"$LOCK"
+	flock -n 9 || exit 0
+fi
 
 mkdir -p /etc/ssl/acme 2>/dev/null
 
@@ -40,11 +46,13 @@ if [ ! -f "$LEAF" ]; then
 		uci set uhttpd.main.key="$KEY"
 		uci commit uhttpd
 		/etc/init.d/uhttpd restart >/dev/null 2>&1
+		notify "LE证书已签发" "$DOMAIN 已获取 Let's Encrypt 证书并启用 HTTPS（有效期 90 天，每日自动续期）。"
+		exit 0
 	else
 		echo "cert_check: 证书文件缺失（$FULLCHAIN / $KEY），未切换 uhttpd" >&2
+		notify "LE证书切换失败" "$DOMAIN 已生成叶证书但缺少 fullchain/key（$FULLCHAIN / $KEY），uhttpd 未切换，请检查 /etc/acme 与 /etc/ssl/acme。"
+		exit 1
 	fi
-	notify "LE证书已签发" "$DOMAIN 已获取 Let's Encrypt 证书并启用 HTTPS（有效期 90 天，每日自动续期）。"
-	exit 0
 fi
 
 # 已有证书：临期（<=14 天）则尝试续期
@@ -52,6 +60,8 @@ if cert_expires_within "$LEAF" "$RENEW_WINDOW"; then
 	/etc/init.d/acme renew >/tmp/acme_renew.log 2>&1
 	if cert_expires_within "$LEAF" "$RENEW_WINDOW"; then
 		notify "LE证书即将过期" "$DOMAIN 证书剩余 <=14 天，自动续期失败。详情见 /tmp/acme_renew.log。"
+	else
+		/etc/init.d/uhttpd restart >/dev/null 2>&1
 	fi
 else
 	echo "cert_check: $DOMAIN 证书有效（剩余 >14 天），状态正常。"

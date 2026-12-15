@@ -116,6 +116,7 @@ cat > "$SBX/usr/share/buffy/export_credentials.sh" <<MOCK
 echo called >> "$SBX/export.calls"
 exit "\${EXPORT_RC:-0}"
 MOCK
+chmod +x "$SBX/mock/etc/init.d/buffy-credentials" "$SBX/usr/share/buffy/export_credentials.sh"
 
 # ---- 用例 1：init 脚本经 rc.common 约定被正确调用 ----
 echo "[1] init 脚本"

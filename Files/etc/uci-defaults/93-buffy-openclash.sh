@@ -122,19 +122,24 @@ esac
 # 就永远占位、认证信息无法回到上游生成。两个特征同时命中才删（改过名或口令的一律视为
 # 用户自定义并保留），删除后由排在本文件之后的 luci-openclash 重新生成。
 _i=0
-while _sec="$(uci -q get "openclash.@authentication[$_i]")" && [ -n "$_sec" ]; do
+while uci -q get "openclash.@authentication[$_i]" >/dev/null 2>&1; do
 	_u="$(uci -q get "openclash.@authentication[$_i].username")"
 	_p="$(uci -q get "openclash.@authentication[$_i].password")"
+	_deleted=0
 	if [ "$_u" = "clash" ]; then
 		case "$_p" in
 			*[!0-9a-fA-F]*|'') ;;
-			*) [ "${#_p}" -eq 24 ] && uci -q delete "openclash.@authentication[$_i]" ;;
+			*)
+				if [ "${#_p}" -eq 24 ] && uci -q delete "openclash.@authentication[$_i]"; then
+					_deleted=1
+				fi
+				;;
 		esac
 	fi
-	# 删除后后续段前移填补当前下标，故仅在本下标未被腾空时递增
-	[ "$(uci -q get "openclash.@authentication[$_i]")" = "$_sec" ] && _i=$((_i + 1))
+	# 删除后后续段前移填补当前下标，故仅在未删除时递增（不能靠 uci get 返回值判断：真机恒返回 type 'authentication'）
+	[ "$_deleted" -eq 0 ] && _i=$((_i + 1))
 done
-unset _i _sec _u _p
+unset _i _u _p _deleted
 
 # Dashboard 密钥与 SOCKS5/HTTP(S) 认证（@authentication）均由 luci-app-openclash 自带的
 # /etc/uci-defaults/luci-openclash 首启生成。本文件在其之前执行，上面两段迁移清除旧版
@@ -167,7 +172,7 @@ unset _kv
 MODULE_NAME='OC_SelfHeal_AntiLeak'
 MODULE_FILE="/etc/openclash/overwrite/$MODULE_NAME"
 if [ -s "$MODULE_FILE" ] && ! uci -q show openclash | grep -q "\.name='$MODULE_NAME'"; then
-	_max_order="$(uci -q show openclash | sed -n "s/^openclash\.[^.=]*\.order='\([0-9]*\)'$/\1/p" | sort -n | tail -1)"
+	_max_order="$(uci -q show openclash | sed -n "s/^openclash\.[^.=]*\.order='\([0-9]*\)'$/\1/p" | sort -n | tail -n 1)"
 	uci add openclash config_overwrite >/dev/null
 	uci set "openclash.@config_overwrite[-1].name=$MODULE_NAME"
 	uci set "openclash.@config_overwrite[-1].type=file"

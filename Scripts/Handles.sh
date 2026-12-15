@@ -8,8 +8,8 @@ else
 	PKG_PATH="$(pwd)"
 fi
 
-#预置HomeProxy数据
-HP_DIR="$(find "$PKG_PATH" -maxdepth 1 -type d -name '*homeproxy*' -print -quit)"
+#预置HomeProxy数据（VIKINGYFY/packages 克隆在 ./packages/luci-app-homeproxy，处于深度 2）
+HP_DIR="$(find "$PKG_PATH" -maxdepth 3 -type d -name '*homeproxy*' -print -quit)"
 if [ -n "$HP_DIR" ]; then
 	echo " "
 
@@ -249,6 +249,10 @@ main = os.environ["MAIN_AIRPORT_SUB"]
 back = os.environ["BACKUP_AIRPORT_SUB"]
 s = open(p, encoding="utf-8").read()
 # YYDS 模板中的占位符为纯文本「优质订阅源地址」「备用订阅源地址」（见 proxy-providers 段）
+for marker in ("优质订阅源地址", "备用订阅源地址"):
+    if marker not in s:
+        print(f"ERROR: MihomoPro.yaml 缺少预期占位符 {marker!r}（上游模板可能已改），终止构建！", file=sys.stderr)
+        sys.exit(1)
 s = s.replace("优质订阅源地址", main)
 s = s.replace("备用订阅源地址", back)
 # find-process-mode 改 off：路由器场景 LAN 转发流量永远匹配不到本机进程，
@@ -303,12 +307,14 @@ PYEOF
 		while read -r RULE_PATH RULE_URL; do
 			[ -n "$RULE_URL" ] || continue
 			RULE_TARGET="$RULE_DIR/${RULE_PATH#./rule_provider/}"
+			mkdir -p "$(dirname "$RULE_TARGET")"
 			echo "Downloading rule-set: $RULE_PATH"
 			if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 120 \
-				-o "$RULE_TARGET" "$RULE_URL" && [ -s "$RULE_TARGET" ]; then
+				-o "$RULE_TARGET" "$RULE_URL" && [ -s "$RULE_TARGET" ] && \
+				! head -c 512 "$RULE_TARGET" | grep -qiE '<!doctype|<html|<head|<body'; then
 				echo "rule-set $RULE_PATH has been downloaded! ($(stat -c%s "$RULE_TARGET") bytes)"
 			else
-				echo "ERROR: rule-set $RULE_PATH 下载失败，无法产出可用固件，终止构建！"
+				echo "ERROR: rule-set $RULE_PATH 下载失败或返回错误页，无法产出可用固件，终止构建！"
 				rm -f "$RULE_TARGET"
 				exit 1
 			fi
@@ -323,6 +329,8 @@ for line in open(p, encoding="utf-8"):
         in_rules = True
         continue
     if in_rules:
+        if line.lstrip().startswith("#"):
+            continue
         if line and not line[0].isspace():
             break
         # 内联格式：NAME: {<<: *BehaviorDN, url: https://...}（YYDS 原始模板，无 path，OpenClash 按 ./rule_provider/<NAME> 约定生成）
@@ -330,7 +338,7 @@ for line in open(p, encoding="utf-8"):
         if m:
             um = re.search(r"url:\s*(\S+)", m.group(2))
             if um:
-                print(m.group(1) + "\t" + um.group(1).rstrip(" ,}\r"))
+                print(m.group(1) + "\t" + um.group(1).strip("\"' ,}\r"))
             cur = None
             continue
         # 多行格式（展开/处理后）：NAME: 换行 url:/path:
@@ -404,20 +412,40 @@ PYEOF
 		#（ImmortalWRT 使用 firewall4，见 93-buffy-openclash.sh china_ip_route=1），首启即加载中国 IP 直连。
 		echo "Downloading chnroute cidr list..."
 		CHNR_TMP="$(mktemp -d)"
-		if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 120 \
-			-o "$CHNR_TMP/all_cn.txt" "https://ispip.clang.cn/all_cn.txt" && [ -s "$CHNR_TMP/all_cn.txt" ] && \
-		   curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 120 \
-			-o "$CHNR_TMP/all_cn_ipv6.txt" "https://ispip.clang.cn/all_cn_ipv6.txt" && [ -s "$CHNR_TMP/all_cn_ipv6.txt" ]; then
+		fetch_chnr() {
+			local OUT="$1" PRIMARY="$2" FALLBACK="$3" PATTERN="$4" MIN_LINES="$5"
+			local U COUNT
+			for U in "$PRIMARY" "$FALLBACK"; do
+				[ -n "$U" ] || continue
+				if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 120 -o "$OUT" "$U" && \
+					[ -s "$OUT" ] && ! head -c 512 "$OUT" | grep -qiE '<!doctype|<html|<head|<body'; then
+					COUNT=$(grep -cE "$PATTERN" "$OUT" || true)
+					if [ "$COUNT" -ge "$MIN_LINES" ]; then
+						return 0
+					fi
+					echo "WARN: chnroute $U 有效条目过少（$COUNT < $MIN_LINES），换下一源"
+				fi
+			done
+			return 1
+		}
+		if fetch_chnr "$CHNR_TMP/all_cn.txt" \
+			"https://ispip.clang.cn/all_cn.txt" \
+			"https://testingcf.jsdelivr.net/gh/gaoyifan/china-operator-ip@ip-lists/china.txt" \
+			'^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$' 1000 && \
+		   fetch_chnr "$CHNR_TMP/all_cn_ipv6.txt" \
+			"https://ispip.clang.cn/all_cn_ipv6.txt" \
+			"https://testingcf.jsdelivr.net/gh/gaoyifan/china-operator-ip@ip-lists/china6.txt" \
+			'^[0-9a-fA-F:]+/[0-9]+$' 500; then
 			{
 				echo "define china_ip_route = {"
-				awk '!/^$/&&!/^#/{printf("    %s,\n",$0)}' "$CHNR_TMP/all_cn.txt"
+				awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/{printf("    %s,\n",$0)}' "$CHNR_TMP/all_cn.txt"
 				echo "}"
 				echo "add set inet fw4 china_ip_route { type ipv4_addr; flags interval; auto-merge; }"
 				echo 'add element inet fw4 china_ip_route $china_ip_route'
 			} > "$GEO_DIR/china_ip_route.ipset"
 			{
 				echo "define china_ip6_route = {"
-				awk '!/^$/&&!/^#/{printf("    %s,\n",$0)}' "$CHNR_TMP/all_cn_ipv6.txt"
+				awk '/^[0-9a-fA-F:]+\/[0-9]+$/{printf("    %s,\n",$0)}' "$CHNR_TMP/all_cn_ipv6.txt"
 				echo "}"
 				echo "add set inet fw4 china_ip6_route { type ipv6_addr; flags interval; auto-merge; }"
 				echo 'add element inet fw4 china_ip6_route $china_ip6_route'
@@ -425,7 +453,7 @@ PYEOF
 			echo "chnroute has been preloaded! ($(stat -c%s "$GEO_DIR/china_ip_route.ipset") bytes v4, $(stat -c%s "$GEO_DIR/china_ip6_route.ipset") bytes v6)"
 			rm -rf "$CHNR_TMP"
 		else
-			echo "ERROR: chnroute 下载失败，无法产出可用固件，终止构建！"
+			echo "ERROR: chnroute 下载或内容校验失败，无法产出可用固件，终止构建！"
 			rm -rf "$CHNR_TMP"
 			exit 1
 		fi

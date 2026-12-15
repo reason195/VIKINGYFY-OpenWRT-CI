@@ -43,8 +43,9 @@ resolve() { # $1=域名 [$2=DNS 服务器]
 # 证书是否将在 $2 秒内过期（含已过期）：是返回 0，否返回非 0。
 # 用 openssl -checkend 判断，跨 busybox 版本稳定（替代解析 enddate 字符串的 days_left）。
 cert_expires_within() { # $1=cert 路径 $2=秒数
+	command -v openssl >/dev/null 2>&1 || return 1
 	openssl x509 -checkend "$2" -noout -in "$1" >/dev/null 2>&1
-	[ $? -ne 0 ]
+	[ $? -eq 1 ]
 }
 
 # OpenClash 配置文件路径：优先 uci config_path，缺省回退默认文件名。
@@ -68,9 +69,9 @@ openclash_ready() { # $1=控制端口（默认 9090）
 proxy_204() {
 	[ "$(curl -m 10 -s -o /dev/null -w '%{http_code}' 'https://www.google.com/generate_204' 2>/dev/null)" = "204" ] && return 0
 	[ "$(curl -m 10 -s -o /dev/null -w '%{http_code}' 'https://www.gstatic.com/generate_204' 2>/dev/null)" = "204" ] && return 0
-	local p
-	for p in 7890 7891 7893; do
-		[ "$(curl -m 8 -s -o /dev/null -w '%{http_code}' -x "http://127.0.0.1:$p" 'https://www.google.com/generate_204' 2>/dev/null)" = "204" ] && return 0
+	local proxy
+	for proxy in http://127.0.0.1:7890 socks5h://127.0.0.1:7891 http://127.0.0.1:7893; do
+		[ "$(curl -m 8 -s -o /dev/null -w '%{http_code}' -x "$proxy" 'https://www.google.com/generate_204' 2>/dev/null)" = "204" ] && return 0
 	done
 	return 1
 }

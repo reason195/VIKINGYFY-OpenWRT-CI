@@ -2,6 +2,24 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
+# 带重试的 git clone（构建机偶发 GitHub 连接重置时重试，彻底失败则中止构建防产出缺包固件）
+CLONE_REPO() {
+	local BRANCH="$1" URL="$2" DEST="${3:-}"
+	local ATTEMPT
+	for ATTEMPT in 1 2 3; do
+		if [ -n "$DEST" ]; then
+			rm -rf "$DEST"
+			git clone --depth=1 --single-branch --branch "$BRANCH" "$URL" "$DEST" && return 0
+		else
+			git clone --depth=1 --single-branch --branch "$BRANCH" "$URL" && return 0
+		fi
+		echo "WARN: git clone $URL failed (attempt $ATTEMPT/3), retrying..." >&2
+		sleep 3
+	done
+	echo "ERROR: git clone $URL failed after 3 attempts!" >&2
+	exit 1
+}
+
 #安装和更新软件包
 UPDATE_PACKAGE() {
 	local PKG_NAME=$1
@@ -26,19 +44,20 @@ UPDATE_PACKAGE() {
 				echo "Delete directory: $DIR"
 			done <<< "$FOUND_DIRS"
 		else
-			echo "Not fonud directory: $NAME"
+			echo "Not found directory: $NAME"
 		fi
 	done
 
 	# 克隆 GitHub 仓库
-	git clone --depth=1 --single-branch --branch $PKG_BRANCH "https://github.com/$PKG_REPO.git"
+	rm -rf "./$REPO_NAME"
+	CLONE_REPO "$PKG_BRANCH" "https://github.com/$PKG_REPO.git"
 
 	# 处理克隆的仓库
 	if [[ "$PKG_SPECIAL" == "pkg" ]]; then
-		find ./$REPO_NAME/*/ -maxdepth 3 -type d -iname "*$PKG_NAME*" -prune -exec cp -rf {} ./ \;
-		rm -rf ./$REPO_NAME/
+		find "./$REPO_NAME"/*/ -maxdepth 3 -type d -iname "*$PKG_NAME*" -prune -exec cp -rf {} ./ \;
+		rm -rf "./$REPO_NAME/"
 	elif [[ "$PKG_SPECIAL" == "name" ]]; then
-		mv -f $REPO_NAME $PKG_NAME
+		mv -f "$REPO_NAME" "$PKG_NAME"
 	fi
 }
 
@@ -47,7 +66,7 @@ UPDATE_PACKAGE() {
 # UPDATE_PACKAGE "open-app-filter" "destan19/OpenAppFilter" "master" "" "luci-app-appfilter oaf" 这样会把原有的open-app-filter，luci-app-appfilter，oaf相关组件删除，不会出现coremark错误。
 
 # UPDATE_PACKAGE "包名" "项目地址" "项目分支" "pkg/name，可选，pkg为从大杂烩中单独提取包名插件；name为重命名为包名"
-UPDATE_PACKAGE "argon" "sbwml/luci-theme-argon" "openwrt-25.12"
+UPDATE_PACKAGE "luci-theme-argon" "sbwml/luci-theme-argon" "openwrt-25.12" "" "luci-app-argon-config"
 UPDATE_PACKAGE "aurora" "eamonxg/luci-theme-aurora" "master"
 UPDATE_PACKAGE "aurora-config" "eamonxg/luci-app-aurora-config" "master"
 UPDATE_PACKAGE "kucat" "sirpdboy/luci-theme-kucat" "master"
@@ -60,10 +79,10 @@ UPDATE_PACKAGE "theme-fluent" "LazuliKao/luci-theme-fluent" "main"
 # 它的 clone 目录名恰好是 luci-theme-maofan，pkg 模式 cp 会拷进这个同名目录，
 # 紧接着 rm -rf ./luci-theme-maofan 会把刚拷进去的主题一起删掉。
 # 这里 clone 到独立目录再逐个拷。stun 是 C 语言 NAT 类型探测程序，仪表盘用它显示 NAT 类型。
-git clone --depth=1 --single-branch --branch main https://github.com/huladabang/luci-theme-maofan.git ./.maofan-src
+CLONE_REPO main https://github.com/huladabang/luci-theme-maofan.git ./.maofan-src
 for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
 	rm -rf "./$pkg"
-	cp -rf "./.maofan-src/packages/$pkg" "./$pkg"
+	cp -rf "./.maofan-src/packages/$pkg" "./$pkg" || exit 1
 done
 rm -rf ./.maofan-src
 # 上游 maofan-data 的 /etc/init.d/maofan-collector 在 git 里是 0644，procd 不会启动它，

@@ -6,7 +6,7 @@
 
 # Google Play 下载/更新域名：必须排在 geosite:cn 之前，否则会被国内 DoH 解析成国内节点 IP
 # 并经 china_ip_route 绕过代理导致下载失败/超时（26.11.24 实机排障）。
-"+.googleapis.cn,+.xn--ngstr-lra8j.com,+.gvt1.com,dl.google.com":
+"+.googleapis.cn,+.xn--ngstr-lra8j.com,+.gvt1.com,+.gvt2.com,+.gvt3.com,dl.google.com":
   - https://dns.cloudflare.com/dns-query
   - https://dns.google/dns-query
 

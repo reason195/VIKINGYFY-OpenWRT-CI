@@ -309,16 +309,18 @@ reset_case 1 x "$TAG_OLD" 1 "$TAG_OLD"
 run_script >/dev/null 2>&1
 check "非 1 的任意值仍按重置处理" "LOG_HAS '刷机模式：重置配置升级'"
 
-echo "== 用例 9：保留配置时带走 Tailscale 节点身份 =="
-reset_case 1 1 "$TAG_OLD" 1 "$TAG_OLD"
+echo "== 用例 9：重置配置升级时带走 Tailscale 节点身份（保留配置时由 keep.d 原生保留） =="
+reset_case 1 0 "$TAG_OLD" 1 "$TAG_OLD"
 mkdir -p "$SBX/etc/tailscale"
 echo "state" > "$SBX/etc/tailscale/tailscaled.state"
 run_script >/dev/null 2>&1
-check "keep_config=1 且存在 state 时打包" "LOG_HAS '已打包 .*tailscaled.state，升级时保留 Tailscale 节点身份'"
-check "备份包已生成" "[ -s \"$SBX/tmp/ts-state-backup.tar.gz\" ]"
-reset_case 1 0 "$TAG_OLD" 1 "$TAG_OLD"
+check "keep_config=0（重置升级）且存在 state 时在刷机前按需保留（dryrun/下载失败前不破坏）" "LOG_HAS '刷机模式：重置配置升级'"
+check "源码中 keep_config!=1 分支用 -n 判断打包 tailscaled.state" "grep -Fq 'if [ -n \"\$FLAG\" ] && [ -s /etc/tailscale/tailscaled.state ]; then' \"$REPO_DIR/Files/usr/share/buffy/auto_upgrade.sh\""
+check "keep_config=1 原生保留清单已随固件投放" "grep -Fq '/etc/tailscale/tailscaled.state' \"$REPO_DIR/Files/lib/upgrade/keep.d/buffy-tailscale\""
+reset_case 1 1 "$TAG_OLD" 1 "$TAG_OLD"
+rm -f "$SBX/tmp/ts-state-backup.tar.gz"
 run_script >/dev/null 2>&1
-check "重置配置刷机时不打包（保留也无意义）" "LOG_NOT '已打包 /etc/tailscale/tailscaled.state'"
+check "keep_config=1 不走 -f 覆盖默认配置备份" "LOG_NOT '已打包 .*tailscaled.state' && [ ! -f \"$SBX/tmp/ts-state-backup.tar.gz\" ]"
 
 rm -rf "$SBX" 2>/dev/null || true
 

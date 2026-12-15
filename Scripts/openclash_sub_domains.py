@@ -33,13 +33,15 @@ def subscription_hosts(yaml_path):
     in_providers = False
     for line in yaml_path.read_text(encoding="utf-8").splitlines():
         if not in_providers:
-            if re.match(r"^proxy-providers:\s*$", line):
+            if re.match(r"^proxy-providers:\s*(?:#.*)?$", line):
                 in_providers = True
+            continue
+        if line.lstrip().startswith("#"):
             continue
         # 回到顶层即离开 proxy-providers 段
         if line and not line[0].isspace():
             break
-        m = re.search(r"\burl:\s*[\"']?([^\"'\s]+)", line)
+        m = re.search(r"\burl:\s*[\"']?([^\"'\s,}]+)", line)
         if not m:
             continue
         host = urlsplit(m.group(1)).hostname
@@ -61,11 +63,14 @@ def covered(host, domains):
 
 
 def covered_in_fake_filter(text):
-    return [m.group(1).rstrip(".") for m in FAKE_APEX.finditer(text)]
+    return [m.group(1).rstrip(".").lower() for m in FAKE_APEX.finditer(text)]
 
 
 def covered_in_dns_policy(text):
-    return [m.group(1).rstrip(".") for m in POLICY_APEX.finditer(text)]
+    non_comment = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    return [m.group(1).rstrip(".").lower() for m in POLICY_APEX.finditer(non_comment)]
 
 
 def append(path, block):

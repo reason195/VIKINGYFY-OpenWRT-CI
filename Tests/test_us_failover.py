@@ -107,12 +107,29 @@ class UsFailoverTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertFalse(self.log.exists())
 
+    def test_policy_bracket_node_alive_not_falsely_switched(self):
+        # 回归防护：节点名含 [优]/[备] 等正则方括号时，字面匹配不得误判为死节点
+        log, puts = self.run_script("[优]United States 02",
+                                    ["[优]United States 01", "[优]United States 02"],
+                                    '{"[优]United States 02":120}',
+                                    policy_now="[优]United States 02")
+        self.assertNotIn("美国策略", log)
+        self.assertEqual(puts, [])
+
+    def test_error_json_keeps_current_node(self):
+        log, puts = self.run_script("US-1", ["US-1", "US-2"],
+                                    '{"message":"An error occurred in the delay test"}')
+        self.assertIn("延迟测试无结果/报错", log)
+        self.assertEqual(puts, [])
+
     def test_static_expectations(self):
         sh = shutil.which("sh")
         self.assertEqual(subprocess.run([sh, "-n", str(SCRIPT)], capture_output=True).returncode, 0)
         text = SCRIPT.read_text(encoding="utf-8")
-        for needle in (AUTO, POLICY, "美国自动", "美国策略", 'mkdir "$LOCK"', "pidof clash"):
+        for needle in (AUTO, POLICY, "美国自动", "美国策略", "flock -n 9", "pidof clash",
+                       "https%3A%2F%2Fcp.cloudflare.com%2Fgenerate_204", "expected=204", '"message":'):
             self.assertIn(needle, text)
+        self.assertNotIn("www.cp.cloudflare.com", text)
         self.assertIn("* * * * * /usr/share/buffy/us_failover.sh", CRON.read_text(encoding="utf-8"))
 
 

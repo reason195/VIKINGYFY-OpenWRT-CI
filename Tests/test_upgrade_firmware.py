@@ -108,17 +108,23 @@ class FakeResponse:
 
 class DownloadTest(unittest.TestCase):
     def test_sha256_matches_streamed_content(self):
+        import tempfile
         data = b"hello firmware " * 100000
-        with patch.object(uf.urllib.request, "urlopen", return_value=FakeResponse(data)):
-            got = uf.download("https://x/fw.bin", os.path.join(os.environ.get("TEMP", "/tmp"), "fw-test.bin"))
+        with tempfile.TemporaryDirectory() as td:
+            dest = os.path.join(td, "fw-test.bin")
+            with patch.object(uf.urllib.request, "urlopen", return_value=FakeResponse(data)):
+                got = uf.download("https://x/fw.bin", dest)
         self.assertEqual(got, hashlib.sha256(data).hexdigest())
 
     def test_retries_then_succeeds(self):
+        import tempfile
         data = b"payload"
-        with patch.object(uf.time, "sleep", return_value=None), \
-             patch.object(uf.urllib.request, "urlopen",
-                          side_effect=[RuntimeError("boom"), FakeResponse(data)]) as mock_urlopen:
-            got = uf.download("https://x/fw.bin", os.path.join(os.environ.get("TEMP", "/tmp"), "fw-test2.bin"))
+        with tempfile.TemporaryDirectory() as td:
+            dest = os.path.join(td, "fw-test2.bin")
+            with patch.object(uf.time, "sleep", return_value=None), \
+                 patch.object(uf.urllib.request, "urlopen",
+                              side_effect=[RuntimeError("boom"), FakeResponse(data)]) as mock_urlopen:
+                got = uf.download("https://x/fw.bin", dest)
         self.assertEqual(got, hashlib.sha256(data).hexdigest())
         self.assertEqual(mock_urlopen.call_count, 2)
 
@@ -270,13 +276,10 @@ class FlashModeDefaultTest(unittest.TestCase):
         """--reset 已删除：默认即重置，避免同一轴上两个开关互相覆盖。"""
         out = io.StringIO()
         with patch.object(uf.sys, "argv", ["upgrade_firmware.py", "--dry-run", "--reset"]), \
-                patch.object(uf, "fetch_releases", return_value=make_releases()), \
-                patch.object(uf.sys, "exit", return_value=None), \
                 contextlib.redirect_stderr(out):
-            try:
+            with self.assertRaises(SystemExit) as ctx:
                 uf.main()
-            except SystemExit as ex:
-                self.assertNotEqual(ex.code, 0)
+        self.assertNotEqual(ctx.exception.code, 0)
         self.assertIn("unrecognized arguments: --reset", out.getvalue())
 
 

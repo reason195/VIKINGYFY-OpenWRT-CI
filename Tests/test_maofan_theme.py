@@ -5,10 +5,10 @@
 仍是 bootstrap。
 
 本测试锁住四件事：
-  1. Config 选了三件套（theme + app + data），并保留 bootstrap 作兜底
+  1. Config 选了四件套（theme + app + data + stun），并保留 bootstrap 作兜底
   2. workflow 的 WRT_THEME 是 maofan（Settings.sh 靠它把 luci 集合的
      luci-theme-bootstrap 依赖改写成 luci-theme-maofan）
-  3. Packages.sh 从正确仓库拉包（monorepo 的 pkg 模式），并剔除可选的 maofan-stun
+  3. Packages.sh 从正确仓库拉包（独立目录 ./.maofan-src 克隆并补齐 init 执行位）
   4. 首启脚本设 mediaurlbase，且带「主题文件缺失就跳过」的保护
 """
 import subprocess

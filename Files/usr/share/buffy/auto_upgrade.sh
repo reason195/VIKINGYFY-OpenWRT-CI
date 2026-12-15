@@ -28,21 +28,21 @@ DEVICE="jdcloud_re-cs-07"
 BOARD="jdcloud,re-cs-07"
 FW="/tmp/fw-upgrade-auto.bin"
 
-if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 204800 ]; then : > "$LOG"; fi
-
 fail() { # $1=原因：记日志、告警、清理半包后退出
 	log "FAIL: $1"
 	notify "路由器自动升级失败" "$1（详见 $LOG）"
-	rm -f "$FW" "$FW.part" "/tmp/SHA256SUMS-auto.txt.part"
+	rm -f "$FW" "$FW.part" "/tmp/SHA256SUMS-auto.txt" "/tmp/SHA256SUMS-auto.txt.part" "/tmp/ts-state-backup.tar.gz"
 	exit 1
 }
 
-log "=== auto_upgrade: start ==="
 exec 9>>/tmp/.auto_upgrade.lock
 flock -n 9 || { log "已有实例运行，退出"; exit 0; }
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 204800 ]; then : > "$LOG"; fi
+log "=== auto_upgrade: start ==="
 
 # 配置段缺失时重建：/etc/config 被清空后 uci set 会静默失败，脚本将永远停在基线写入分支而不升级
 if ! uci -q get 'auto_upgrade.@auto_upgrade[0]' >/dev/null 2>&1; then
+	[ -f /etc/config/auto_upgrade ] || touch /etc/config/auto_upgrade
 	uci -q add auto_upgrade auto_upgrade
 	uci set 'auto_upgrade.@auto_upgrade[0].enabled=1'
 	uci set 'auto_upgrade.@auto_upgrade[0].keep_config=0'
@@ -71,18 +71,6 @@ FLAG="-n "
 MODE=重置配置升级
 [ "$(uci -q get 'auto_upgrade.@auto_upgrade[0].keep_config')" = "1" ] && { FLAG=""; MODE=保留配置升级; }
 log "刷机模式：$MODE"
-
-# 保留配置升级时额外带上 Tailscale 节点身份（/etc/tailscale/tailscaled.state 不在
-# sysupgrade 默认保留清单里）：不带它的后果是每次刷机都以同一 authkey 重新注册，
-# tailnet 里出现 owrt-1/-2 之类新节点、旧节点残留，子网路由批准也要重来。
-TS_BACKUP="/tmp/ts-state-backup.tar.gz"
-rm -f "$TS_BACKUP"
-if [ -z "$FLAG" ] && [ -s /etc/tailscale/tailscaled.state ]; then
-	if tar -czf "$TS_BACKUP" /etc/tailscale/tailscaled.state 2>/dev/null && [ -s "$TS_BACKUP" ]; then
-		FLAG="-f $TS_BACKUP "
-		log "已打包 /etc/tailscale/tailscaled.state，升级时保留 Tailscale 节点身份"
-	fi
-fi
 
 AVAIL=$(df -m /tmp | awk 'NR==2{print $4}')
 # 固件约 80–100MB，留足余量防下载中途 /tmp（tmpfs）耗尽；与 upgrade_firmware.py 的空间检查口径一致
@@ -118,7 +106,7 @@ FEED=$(curl -fsS -m 30 -A "auto_upgrade.sh" "https://github.com/$REPO/releases.a
 	|| fail "拉取 releases.atom 失败"
 TAG=$(printf '%s' "$FEED" \
 	| sed -n 's#.*<id>tag:github.com,2008:Repository/[0-9]*/\([^<]*\)</id>#\1#p' \
-	| grep "^$TAG_PREFIX" | head -n1)
+	| awk -v p="$TAG_PREFIX" 'index($0, p) == 1 { print; exit }')
 if [ -z "$TAG" ]; then
 	# 不算故障：本分支可能一次都还没构建过（换分支首日必然如此）。走 fail() 会每天推一条告警，
 	# 与真正的下载/校验失败混在一起，反而掩盖真正出问题的那一类。
@@ -165,7 +153,7 @@ EXPECT=$(awk -v n="$NAME" '{f=$2; sub(/^\*/,"",f); sub(/^\.\//,"",f)} f==n{print
 OK=""
 for U in "$BASE/$NAME" "https://ghproxy.net/$BASE/$NAME" "https://gh-proxy.com/$BASE/$NAME"; do
 	log "尝试下载：$U"
-	if curl -fL --retry 2 -m 900 --connect-timeout 15 -A "auto_upgrade.sh" -o "$FW.part" "$U" 2>>"$LOG"; then
+	if curl -fsSL --retry 2 -m 900 --connect-timeout 15 -A "auto_upgrade.sh" -o "$FW.part" "$U" 2>>"$LOG"; then
 		GOT=$(wc -c < "$FW.part")
 		if [ "$GOT" -ge 10485760 ]; then OK=1; break; fi
 		log "文件过小（$GOT 字节），疑似错误页，换下一源"
@@ -180,8 +168,25 @@ GOT=$(sha256sum "$FW" | awk '{print $1}')
 log "sha256 校验通过：$GOT"
 
 if [ "${AUTO_UPGRADE_DRYRUN:-0}" = "1" ]; then
-	log "[dryrun] 将执行：sysupgrade $FLAG$FW（$MODE）"
+	if [ -n "$FLAG" ] && [ -s /etc/tailscale/tailscaled.state ]; then
+		log "[dryrun] 将打包 /etc/tailscale/tailscaled.state 并执行：sysupgrade -f /tmp/ts-state-backup.tar.gz $FW（$MODE）"
+	else
+		log "[dryrun] 将执行：sysupgrade $FLAG$FW（$MODE）"
+	fi
+	rm -f "$FW" "$SUMS"
 	exit 0
+fi
+
+# 在重置配置升级（keep_config≠1）时，用 sysupgrade -f 仅保留 Tailscale 节点身份状态，
+# 既清空 /etc/config 使用镜像内置配置，又避免每次刷机重新注册成 owrt-main-1/-2。
+# （保留配置升级 keep_config=1 时由 /lib/upgrade/keep.d/buffy-tailscale 原生打包，不能用 -f 覆盖默认备份。）
+TS_BACKUP="/tmp/ts-state-backup.tar.gz"
+rm -f "$TS_BACKUP"
+if [ -n "$FLAG" ] && [ -s /etc/tailscale/tailscaled.state ]; then
+	if tar -czf "$TS_BACKUP" -C / etc/tailscale/tailscaled.state 2>/dev/null && [ -s "$TS_BACKUP" ]; then
+		FLAG="-f $TS_BACKUP "
+		log "已打包 /etc/tailscale/tailscaled.state，升级时保留 Tailscale 节点身份"
+	fi
 fi
 
 notify "路由器自动升级开始" "$CUR -> $TAG（$MODE），即将重启，约 3 分钟恢复"

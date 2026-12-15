@@ -41,17 +41,22 @@ fi
 # 代价：clash 未运行期间本机与 LAN 都没有 DNS（与「DNS 只走代理」是同一个决定）。
 # conf-dir 路径从 dnsmasq 生成的 conf 读取：uci show dhcp 对匿名 dnsmasq section 打印为
 # dhcp.@dnsmasq[0]=dnsmasq，没有 .type='dnsmasq' 行，旧写法会写到 /tmp/dnsmasq..d。
-DIR=""
-[ -n "$DIR" ] || DIR=$(awk -F '=' '/^conf-dir=/ {print $2}' /tmp/etc/dnsmasq.conf.* 2>/dev/null | head -1)
+DIR=$(awk -F '=' '/^conf-dir=/ {split($2, a, ","); print a[1]; exit}' /tmp/etc/dnsmasq.conf.* 2>/dev/null)
 [ -n "$DIR" ] || DIR="/tmp/dnsmasq.d"
-rm -f "$DIR/60-fallback.conf"
-/etc/init.d/dnsmasq restart >/dev/null 2>&1
+if [ -f "$DIR/60-fallback.conf" ]; then
+  rm -f "$DIR/60-fallback.conf"
+  /etc/init.d/dnsmasq restart >/dev/null 2>&1
+fi
 
-# custom_fakeip_filter 自愈（防断网修复项）：订阅源/规则源/DDNS 等域名必须返回真实 IP。
+# custom_fakeip_filter / custom_name_policy 自愈（防断网修复项）：订阅源/规则源/DDNS 等域名必须返回真实 IP。
 # 若列表文件被误删、uci 标志被改回 0（本机无任何 OpenClash 操作会动它们，此为双保险），
 # 每次启动时恢复。注意：列表烤在 /rom，这里直接从 /rom 恢复，避免内嵌第二份副本。
 uci -q get openclash.config.custom_fakeip_filter | grep -q '^1$' || {
   uci set openclash.config.custom_fakeip_filter='1'
+  uci commit openclash 2>/dev/null
+}
+uci -q get openclash.config.custom_name_policy | grep -q '^1$' || {
+  uci set openclash.config.custom_name_policy='1'
   uci commit openclash 2>/dev/null
 }
 # 两个列表都要在：fake-ip-filter 负责「返回真实 IP」，nameserver-policy 负责

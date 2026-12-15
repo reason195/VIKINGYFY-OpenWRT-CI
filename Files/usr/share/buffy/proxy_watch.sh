@@ -9,6 +9,7 @@
 LOG="/tmp/proxy_watch.log"
 MARK_FAIL="/tmp/.proxy-watch-fail"
 
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 204800 ]; then : > "$LOG"; fi
 log "=== proxy_watch: start ==="
 
 # OpenClash 手动停用则跳过探测（enable=0 需结合启动失败标记判读）：
