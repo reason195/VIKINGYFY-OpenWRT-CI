@@ -6,11 +6,11 @@ name: QCA-ALL
 
 #CI计划
 on:
-  #自动编译：完全由 hp-g42 的 systemd timer（ci-dispatch.timer）每天 16:20Z
-  #（北京 00:20）workflow_dispatch 触发，带 SKIP_IF_NO_UPDATE=true（上游无更新
-  #则跳过）。GitHub 原生 schedule 漂移无上界（实测计划 16:17Z 漂到 06:24Z/08:11Z，
-  #北京 14~16 点出包），赶不上 10:07 的 auto_upgrade 窗口，故彻底删除 schedule；
-  #timer 失效时手动 workflow_dispatch 兜底。
+  #自动编译：每天 00:17（北京时间）检查上游源码是否有更新，无更新则跳过编译。
+  #提前到午夜并错开整点，让 release 赶在路由器每日 10:07 的 auto_upgrade 窗口之前产出；
+  #也兼容外部定时器通过 workflow_dispatch + SKIP_IF_NO_UPDATE=true 触发。
+  schedule:
+    - cron: '17 16 * * *'
   #手动编译
   workflow_dispatch:
     inputs:

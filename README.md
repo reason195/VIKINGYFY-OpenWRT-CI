@@ -5,7 +5,7 @@
 - 设备：京东云 jdcloud_re-cs-07（Qualcomm IPQ60xx 平台，无 WiFi）
 - 目标：`qualcommax/ipq60xx`，aarch64
 - 登录地址：`192.168.1.1`，root 密码由 GitHub Secret `ROUTER_ROOT_PASSWORD` 注入
-- 构建：由 `hp-g42` 外部 systemd timer（`ci-dispatch.timer`）每日 **00:20（北京时间 / 16:20Z）** 通过 `workflow_dispatch`（`SKIP_IF_NO_UPDATE=true`）触发，检查上游 [VIKINGYFY/immortalwrt](https://github.com/VIKINGYFY/immortalwrt) 的 **`owrt` 分支**，有更新才自动编译并发布 release；旧 release 自动清理只留 5 个
+- 构建：每日 **00:17（北京时间 / `cron: 17 16 * * *` UTC）** 由 GitHub Actions 自动检查上游 [VIKINGYFY/immortalwrt](https://github.com/VIKINGYFY/immortalwrt) 的 **`owrt` 分支**，有更新才自动编译并发布 release；旧 release 自动清理只留 5 个
   - 上游 `main` 分支已于 **2026-10-15 停更**（最后一个提交 `f9b0ce7`），继续跟 `main` 等于冻结在旧内核/旧插件；本项目与旁路由项目（fork 自本项目）一样改用仍在更新的 `owrt`（2026-11-26 `f814b1b`）
   - 换分支的副作用：release tag 前缀由 `IPQ60XX-WIFI-NO-VIKINGYFY-main-` 变成 `-owrt-`，**已在跑 `-main-` 固件的设备需要手动刷一次**（旧固件的自动升级脚本里写死了旧前缀，跨前缀不会自己升）；刷入新固件后 `auto_upgrade.sh` 改为从 `/etc/buffy-version` 推导前缀，此后 CI 再换分支也不会卡死
 
@@ -65,7 +65,7 @@
 
 `Files/usr/share/buffy/auto_upgrade.sh` 由 cron 每日 10:07 触发，发现新的 release 后自动下载、校验 sha256 并 sysupgrade 刷入：
 
-- 构建窗口：由外部 `ci-dispatch.timer` 每日 **00:20（北京时间 / 16:20Z）** 通过 `workflow_dispatch`（`SKIP_IF_NO_UPDATE=true`）触发检查并编译，release 通常早于 10:07 的自动升级落地；若当天没赶上，设备次日再刷
+- 构建窗口：CI 每日 **00:17（北京时间 / `cron: 17 16 * * *` UTC）** 自动检查上游并编译，release 通常早于 10:07 的自动升级落地；若当天没赶上，设备次日再刷
 - 开关：`/etc/config/auto_upgrade` 的 `enabled`（**默认 1**）；`keep_config=0`（**默认**）→ 重置配置刷机，改为 `1` 才保留
 - Release 前缀：只刷与本机**同 CI 分支**的版本——前缀从 `/etc/buffy-version` 剥掉末尾日期推导（不再写死 `-main-`/`-owrt-`），推导不出来就跳过刷机并告警一次（宁可停更，也不能把旁路由/别的分支的镜像刷进主路由）；atom 里暂无本分支 release 时静默等待，不算故障
 - 基线：`last_tag` 记录当前运行的 release tag；为空时读固件内 `/etc/buffy-version`（构建期由 `Settings.sh` 写入）作为运行版本，据此判断是否需要升级
