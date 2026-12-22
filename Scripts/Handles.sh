@@ -491,6 +491,84 @@ PYEOF
 	fi
 fi
 
+#预置 Nikki/Mihomo 运行所需文件：Geo 数据库 + 面板 UI。
+#nikki 启动时 mihomo 会按 geox-url / external-ui-url 联网下载这些文件；无网或下载失败会导致
+#GEOSITE/GEOIP 规则无法加载、UI 不可用，进而代理不可用（鸡生蛋问题）。nikki/Makefile 不复制 ./root/，
+#因此直接预置到 OpenWrt rootfs overlay（wrt/files/etc/nikki/run），保证打包进固件首启即用。
+NIKKI_DIR="$(find "$PKG_PATH" -maxdepth 3 -type d -name 'nikki' -not -path '*/luci-app-nikki/*' -print -quit)"
+if [ -z "$NIKKI_DIR" ]; then
+	NIKKI_DIR="$(find "$PKG_PATH/../feeds" -maxdepth 4 -type d -name 'nikki' -not -path '*/luci-app-nikki/*' -print -quit 2>/dev/null)"
+fi
+if [ -n "$NIKKI_DIR" ]; then
+	echo " "
+	NIKKI_RUN="$PKG_PATH/../files/etc/nikki/run"
+	NIKKI_UI="$NIKKI_RUN/ui"
+	mkdir -p "$NIKKI_RUN" "$NIKKI_UI"
+
+	download_nikki() {
+		local NAME="$1" URL="$2" TARGET="$3" URL_FALLBACK="$4" MIN_BYTES="${5:-10240}"
+		if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 300 -o "$TARGET" "$URL" && \
+			[ -s "$TARGET" ] && [ "$(stat -c%s "$TARGET")" -gt "$MIN_BYTES" ] && \
+			! head -c 512 "$TARGET" | grep -qiE '<!doctype|<html|<head|<body'; then
+			echo "nikki $NAME has been downloaded! ($(stat -c%s "$TARGET") bytes)"
+			return 0
+		fi
+		if [ -n "$URL_FALLBACK" ]; then
+			echo "retry nikki $NAME via fallback URL..."
+			if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 300 -o "$TARGET" "$URL_FALLBACK" && \
+				[ -s "$TARGET" ] && [ "$(stat -c%s "$TARGET")" -gt "$MIN_BYTES" ] && \
+				! head -c 512 "$TARGET" | grep -qiE '<!doctype|<html|<head|<body'; then
+				echo "nikki $NAME has been downloaded via fallback! ($(stat -c%s "$TARGET") bytes)"
+				return 0
+			fi
+		fi
+		echo "ERROR: nikki $NAME 下载失败，无法产出可用固件，终止构建！"
+		rm -f "$TARGET"
+		exit 1
+	}
+
+	# Geo 数据：同时预置 dat / mmdb / metadb，覆盖 geodata-mode=dat 与 mmdb/metadb 两种配置。
+	download_nikki "GeoSite.dat" \
+		"https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat" \
+		"$NIKKI_RUN/GeoSite.dat" \
+		"https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat"
+	download_nikki "GeoIP.dat" \
+		"https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat" \
+		"$NIKKI_RUN/GeoIP.dat" \
+		"https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat"
+	download_nikki "Country.mmdb" \
+		"https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb" \
+		"$NIKKI_RUN/Country.mmdb" \
+		"https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/country.mmdb"
+	download_nikki "geoip.metadb" \
+		"https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb" \
+		"$NIKKI_RUN/geoip.metadb" \
+		"https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.metadb"
+	download_nikki "ASN.mmdb" \
+		"https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb" \
+		"$NIKKI_RUN/ASN.mmdb" \
+		"https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/GeoLite2-ASN.mmdb"
+
+	# 预置面板 UI（Zashboard），与 nikki 默认 ui_url / external-ui=ui 一致。
+	NIKKI_UI_TMP="$(mktemp -d)"
+	echo "Downloading nikki dashboard: Zashboard"
+	if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 300 \
+		-o "$NIKKI_UI_TMP/dash.zip" \
+		"https://codeload.github.com/Zephyruso/zashboard/zip/refs/heads/gh-pages-cdn-fonts" && \
+		unzip -q "$NIKKI_UI_TMP/dash.zip" -d "$NIKKI_UI_TMP/extract" && \
+		[ -d "$NIKKI_UI_TMP/extract/zashboard-gh-pages-cdn-fonts" ] && \
+		[ -f "$NIKKI_UI_TMP/extract/zashboard-gh-pages-cdn-fonts/index.html" ]; then
+		rm -rf "$NIKKI_UI"
+		cp -rf "$NIKKI_UI_TMP/extract/zashboard-gh-pages-cdn-fonts" "$NIKKI_UI"
+		rm -rf "$NIKKI_UI_TMP"
+		echo "nikki dashboard Zashboard has been preloaded! ($(ls "$NIKKI_UI" | wc -l) files)"
+	else
+		echo "ERROR: nikki dashboard Zashboard 下载失败，无法产出可用固件，终止构建！"
+		rm -rf "$NIKKI_UI_TMP"
+		exit 1
+	fi
+fi
+
 #修复 OpenClash init 脚本开机噪音（logread 里的 '1: not found' / '0: not found' / 'sh: out of range'）
 #根因（设备实测 + 上游 issue #4822/#5084 确认）：boot() -> restart() -> stop_service/start_service
 #整条启动链路未重定向输出，start_service 的 do_run_file() 里那行 opkg/apk 检测
