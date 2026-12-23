@@ -206,7 +206,11 @@ else
 fi
 
 #残留占位符检查（应无输出）
-LEFT=$(grep -rl "@@" ./files/ 2>/dev/null)
+#排除构建期预置的第三方运行资产 files/etc/nikki/run（Geo 数据库二进制 + Zashboard 前端：
+#JS 里的 @@iterator、mmdb/dat 字节串都会命中裸 @@，不是我们的占位符）；
+#-I 跳过其余二进制文件，避免随机字节误报。
+LEFT=$(find ./files -type f -not -path './files/etc/nikki/run/*' -print0 2>/dev/null \
+	| xargs -0 -r grep -Il "@@" 2>/dev/null)
 if [ -n "$LEFT" ]; then
 	echo "ERROR: 仍有未替换的占位符残留于: $LEFT"
 	exit 1

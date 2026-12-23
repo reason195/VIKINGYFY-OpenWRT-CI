@@ -1,3 +1,19 @@
+# 变更记录（2026-12-23）：修 Nikki 预置资产触发占位符残留检查导致云编译失败
+
+**现象**：2026-12-22 两仓库 QCA-ALL 云编译都在 Settings.sh 尾部失败：`ERROR: 仍有未替换的占位符残留于: ./files/etc/nikki/run/GeoIP.dat ...`，固件未产出（设备停在 12-21 的 release）。
+
+**根因**：`fea2604`/`f8fa7e4` 在 Handles.sh 新增预置 Nikki 运行资产到 `wrt/files/etc/nikki/run/`（Geo 数据库 + Zashboard UI），Settings.sh 的残留检查 `grep -rl "@@" ./files/` 把 Geo 数据库二进制里的随机 `@@` 字节、Zashboard `index-*.js` 里的 `@@iterator` 误判为未替换占位符。
+
+## 改动
+
+- `Scripts/Settings.sh`：残留检查改为 `find ./files -type f -not -path './files/etc/nikki/run/*' | xargs grep -Il "@@"`——排除构建期下载的第三方运行资产目录，`-I` 跳过其余二进制；其它文本文件里的裸 `@@` 或未替换 `@@NAME@@` 仍会让构建失败。
+- `Tests/test_placeholder_residual_check.py`：回归测试，覆盖「nikki 预置资产不误报」「其它二进制忽略」「文本未替换占位符仍失败」「注释裸 @@ 仍失败」；已用旧版 Settings.sh 反向验证（在两条 nikki/二进制断言上精确失败）。
+
+## 实测（2026-12-23，本地）
+
+- 全量单测：主路由 80 项、旁路由 131 项全过（skipped=3 为缺 ruby 的环境用例）。
+- 预置文件名与 mihomo `constant/path.go` 常量一致（GeoSite.dat / GeoIP.dat / Country.mmdb / geoip.metadb / ASN.mmdb），`ui_path=ui` → `/etc/nikki/run/ui`；下载源 5 个 Geo URL 与 Zashboard zip 均返回 200。
+
 # 变更记录（2026-12-10）：Telegram 域名纳入 fake-ip 白名单（修 DNS 污染导致的自签证书）
 
 **背景**：2026-12-10 22:01 网关报 `[telegram] channel exited: ... DEPTH_ZERO_SELF_SIGNED_CERT`，之前 19:49–20:00 还有一段 `UND_ERR_CONNECT_TIMEOUT` 退避。排查确认：旁路由 OpenClash fake-ip 把 `api.telegram.org` 解析成 `198.18.0.4`，TLS 握手拿到的是自签证书，Telegram 通道只能靠「备用 API IP」兜底恢复。
