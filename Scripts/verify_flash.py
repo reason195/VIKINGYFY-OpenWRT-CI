@@ -302,17 +302,11 @@ groups = Array(v['proxy-groups'])
 default = groups.find { |g| g.is_a?(Hash) && g['name'] == '默认代理' }
 auto = groups.find { |g| g.is_a?(Hash) && g['name'] == '自动选择' }
 us = groups.find { |g| g.is_a?(Hash) && g['name'] == '美国优先' }
-# 订阅含「美国自动」时钩子会插 fallback「美国优先」；不含则退回中性「自动选择」首项。
-# 两种都算合格，但首项必须等于其中之一，避免退回「香港策略」这类地区组卡死的旧形态。
-want_first = us ? '美国优先' : '自动选择'
-check('proxy-groups.default-first', default && Array(default['proxies']).first == want_first)
+# 默认代理首项固定为跨地区「自动选择」；「美国优先」fallback 组已移除（26.12.30），不得再出现。
+check('proxy-groups.default-first', default && Array(default['proxies']).first == '自动选择')
 auto_ok = auto && auto['type'] == 'url-test' && auto['include-all'] == true && auto['filter'].to_s.include?('DIRECT') && auto['filter'].to_s.include?('REJECT')
 check('proxy-groups.auto-select', auto_ok)
-us_proxies = us ? Array(us['proxies']) : []
-us_ok = us.nil? || (us['type'] == 'fallback'
-                    && (us_proxies == ['美国自动', '自动选择'] || us_proxies == ['美国自动', '自动选择', '备用策略'])
-                    && us['url'].to_s.start_with?('http'))
-check('proxy-groups.us-first', us_ok)
+check('proxy-groups.us-first-removed', us.nil?)
 puts 'CHECK_COMPLETE'
 '''
     out, error = run("ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e "

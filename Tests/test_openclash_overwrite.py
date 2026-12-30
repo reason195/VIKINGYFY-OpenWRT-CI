@@ -197,11 +197,11 @@ class OverwriteHookTest(unittest.TestCase):
             self.assertNotIn("proxies", auto)
             self.assertIn("DIRECT", auto["filter"])
 
-    def test_us_first_fallback_group(self):
-        """美国优先：订阅含「美国自动」时插 fallback(美国自动 → 自动选择) 并置于默认代理首位。
+    def test_us_first_group_removed(self):
+        """26.12.30：订阅含「美国自动」（url-test）时也不再注入「美国优先」fallback 组。
 
-        fallback 只按成员 Alive() 切换；不能把 select 组（美国策略）直接塞进去——
-        select 恒为 alive，节点全挂也不会切（26.11.08 实测过的陷阱）。
+        曾经注入的 fallback「美国优先」（美国自动 → 自动选择 [→ 备用策略]）已由用户要求删除；
+        默认代理首项恒为跨地区「自动选择」，「默认代理」成员里不得残留同名项，绝不出现该组。
         """
         if not shutil.which("ruby"):
             self.skipTest("requires ruby")
@@ -245,13 +245,11 @@ class OverwriteHookTest(unittest.TestCase):
             )
             data = json.loads(dumped.stdout)
             groups = {g["name"]: g for g in data["proxy-groups"]}
-            self.assertEqual(groups["默认代理"]["proxies"][0], "美国优先")
+            self.assertEqual(groups["默认代理"]["proxies"][0], "自动选择")
+            self.assertEqual(groups["默认代理"]["proxies"],
+                             ["自动选择", "香港策略", "美国策略", "直接连接"])
             self.assertIn("自动选择", groups["默认代理"]["proxies"])
-            us = groups["美国优先"]
-            self.assertEqual(us["type"], "fallback")
-            self.assertEqual(us["proxies"], ["美国自动", "自动选择"])
-            self.assertNotIn("include-all", us)
-            self.assertNotIn("filter", us)
+            self.assertNotIn("美国优先", groups)
             self.assertNotIn("default-selected", groups["默认代理"])
 
 

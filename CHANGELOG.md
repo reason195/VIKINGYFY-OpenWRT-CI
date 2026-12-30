@@ -1,3 +1,18 @@
+# 变更记录（2026-12-31）：移除「美国优先」组，策略组首选对齐实机当前选择
+
+**变更**：删除覆写钩子注入的 fallback 组「美国优先」（此前为 `默认代理` 首项）及其所有引用；`默认代理` 首项固定为跨地区 `自动选择`；各 select 策略组首选对齐旁路由 192.168.1.2 实机当前选择。
+
+## 改动
+
+- `Files/etc/openclash/custom/openclash_custom_overwrite.sh`：与旁路由仓库同源改动——删除「美国优先」注入整段（建组、`默认代理` 首项指向、备用策略兜底成员）；`默认代理.proxies = [自动选择] + 原成员 + [直接连接]`；备用策略段首选表 `%w[微软服务 人工智能 谷歌服务 苹果服务 社交平台]` 首项固定 `备用策略`（组内无该选项时跳过）；仍不写 `default-selected`。
+- `Scripts/verify_flash.py`：`proxy-groups.default-first` 要求首项 `自动选择`（不再接受 `美国优先`）；`proxy-groups.us-first` 换成 `proxy-groups.us-first-removed`。
+- `Tests/test_openclash_overwrite.py`：`test_us_first_fallback_group` 改为 `test_us_first_group_removed`（订阅含「美国自动」时也不再注入，`默认代理.proxies == [自动选择, 香港策略, 美国策略, 直接连接]`、无「美国优先」组）；原首项断言同步。
+
+## 实测
+
+- 本地无 ruby，钩子功能用例 skipped（环境限制）；同一段 Ruby 逻辑用真实订阅副本在旁路由（有 ruby）试跑通过，实机 restart 后生效，详见旁路由仓库同日条目。
+- 主路由当前未在线（本机跑的是旁路由角色），下次以主路由角色启动该固件时自动应用。
+
 # 变更记录（2026-12-23）：修 Nikki 预置资产触发占位符残留检查导致云编译失败
 
 **现象**：2026-12-22 两仓库 QCA-ALL 云编译都在 Settings.sh 尾部失败：`ERROR: 仍有未替换的占位符残留于: ./files/etc/nikki/run/GeoIP.dat ...`，固件未产出（设备停在 12-21 的 release）。

@@ -19,8 +19,9 @@ ruby_edit "$CONFIG_FILE" "['dns']['listen']" '"127.0.0.1:7874"'
 
 # 单次 Ruby 进程完成全部 YAML 覆写（仅一次 YAML.load_file + YAML.dump，避免嵌入式路由重复解析）：
 #   1) 移除废弃的 global-client-fingerprint，为各 proxy-providers 注入 override.client-fingerprint: chrome
-#   2) 注入跨地区 url-test「自动选择」与 fallback「美国优先」（美国自动 → 自动选择 [→ 备用策略]）
-#   3) 存在「备用服务商」时注入「备用自动」「备用策略」，并将「微软服务」首项固定为「备用策略」
+#   2) 注入跨地区 url-test「自动选择」，并把「默认代理」首项固定为它（不再注入「美国优先」fallback）
+#   3) 存在「备用服务商」时注入「备用自动」「备用策略」；微软服务/人工智能/谷歌服务/苹果服务/社交平台
+#      首项固定为「备用策略」（与 192.168.1.2 实机当前选择一致）
 #   4) 补齐 Tailscale / Telegram / OpenClaw / 小米 / Apple 推送 / Docker 的 fake-ip-filter 与 Tailscale DIRECT 规则
 ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
   path = ARGV[0]
@@ -37,12 +38,12 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
     end
   end
 
-  # 2) 代理组覆写：自动选择 / 美国优先 / 备用策略 / 微软服务
+  # 2) 代理组覆写：自动选择 / 备用策略 / 各策略组首选
   groups = data["proxy-groups"]
   if groups.is_a?(Array)
     default = groups.find { |g| g.is_a?(Hash) && g["name"] == "默认代理" }
     if default && default["proxies"].is_a?(Array)
-      members = default["proxies"].reject { |name| ["自动选择", "直接连接", "美国优先"].include?(name) }
+      members = default["proxies"].reject { |name| ["自动选择", "直接连接"].include?(name) }
       unless members.empty?
         filter = "^(?!.*(DIRECT|REJECT|直接连接|群|邀请|返利|循环|官网|客服|网站|网址|获取|订阅|流量|到期|机场|下次|版本|官址|备用|过期|已用|联系|邮箱|工单|贩卖|通知|倒卖|防止|国内|地址|频道|无法|说明|使用|提示|特别|访问|支持|教程|关注|更新|作者|加入|USE|USED|TOTAL|EXPIRE|EMAIL|Panel|Channel|Author))"
         auto = groups.find { |g| g.is_a?(Hash) && g["name"] == "自动选择" }
@@ -65,39 +66,11 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
         auto["filter"] = filter
         auto.delete("proxies")
 
-        # 美国优先：fallback(美国自动 → 自动选择 [→ 备用策略])。
-        # 不能把「美国策略」这个 select 组直接放进 fallback：select 的 Alive() 恒为 true。
-        us_auto = groups.find { |g| g.is_a?(Hash) && g["name"] == "美国自动" }
-        if us_auto
-          us_first = groups.find { |g| g.is_a?(Hash) && g["name"] == "美国优先" }
-          unless us_first
-            us_first = {
-              "name" => "美国优先",
-              "icon" => "https://github.com/Koolson/Qure/raw/master/IconSet/Color/United_States.png"
-            }
-            groups.unshift(us_first)
-          end
-          us_first["type"] = "fallback"
-          us_first["proxies"] = ["美国自动", "自动选择"]
-          us_first["url"] = "https://www.google.com/generate_204"
-          us_first["interval"] = 180
-          us_first["timeout"] = 5000
-          us_first["lazy"] = false
-          us_first["expected-status"] = 204
-          us_first["empty-fallback"] = "DIRECT"
-          us_first.delete("tolerance")
-          us_first.delete("include-all")
-          us_first.delete("filter")
-          first = "美国优先"
-        else
-          # 订阅里没有「美国自动」（换机场/机场改名）时退回中性行为，绝不因此让默认代理空掉
-          first = "自动选择"
-        end
-
+        # 默认代理首项固定为跨地区「自动选择」（26.12.30 移除「美国优先」fallback 组）
+        first = "自动选择"
         # 「自动选择」同时作为兜底成员与手动选项保留，但不能重复出现在 select 组里
-        extra = first == "自动选择" ? [] : ["自动选择"]
         tail = default["proxies"].include?("直接连接") ? ["直接连接"] : []
-        default["proxies"] = [first] + members + extra + tail
+        default["proxies"] = [first] + members + tail
       end
     end
 
@@ -141,11 +114,7 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
       backup_select.delete("include-all")
       backup_select.delete("filter")
 
-      # 美国优先追加「备用策略」为最后兜底：主订阅整体失效时仍可落到独享备用线路。
-      us_first = groups.find { |g| g.is_a?(Hash) && g["name"] == "美国优先" }
-      if us_first && us_first["proxies"].is_a?(Array) && !us_first["proxies"].include?("备用策略")
-        us_first["proxies"] = us_first["proxies"] + ["备用策略"]
-      end
+      # 美国优先已移除（26.12.30）：不再有任何组引用它，也不再把它作为备用策略的兜底成员。
 
       groups.each do |g|
         next unless g.is_a?(Hash) && g["type"] == "select" && g["proxies"].is_a?(Array)
@@ -156,10 +125,11 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
         g["proxies"].insert(idx, "备用策略")
       end
 
-      # 微软服务固定走备用策略（profile.store-selected 仍尊重用户后续手动选择）
-      ms = groups.find { |g| g.is_a?(Hash) && g["name"] == "微软服务" }
-      if ms && ms["proxies"].is_a?(Array) && ms["proxies"].include?("备用策略")
-        ms["proxies"] = ["备用策略"] + (ms["proxies"] - ["备用策略"])
+      # 各策略组首选「备用策略」：与 192.168.1.2 实机当前选择一致（store-selected 仍记住后续手动选择）
+      %w[微软服务 人工智能 谷歌服务 苹果服务 社交平台].each do |name|
+        g = groups.find { |x| x.is_a?(Hash) && x["name"] == name }
+        next unless g && g["proxies"].is_a?(Array) && g["proxies"].include?("备用策略")
+        g["proxies"] = ["备用策略"] + (g["proxies"] - ["备用策略"])
       end
     end
   end
