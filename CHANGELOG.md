@@ -1,3 +1,25 @@
+# 变更记录（2027-01-02）：同步 DNS 防泄漏与规则集误判修复 + 升级窗口调至凌晨
+
+**背景**：检视主路由仓库时发现与旁路由仓库（`VIKINGYFY-OpenWRT-CI-SideRouter`）存在同类 DNS 防泄漏/分流隐患：OpenClash `fake-ip-filter` 仍为黑名单模式、`geosite:cn`/`China.mrs`/`oc-cn-domain.mrs` 误收境外与测漏域名、`geosite:apple` 让海外 Apple 域名走国内 DoH、`proxy-server-nameserver` 使用明文 UDP，以及 `auto_upgrade` 仍停在白天 `10:07`。
+
+## 改动
+
+- `Files/etc/openclash/custom/openclash_custom_domain_dns_policy.list`：
+  - 在 `geosite:cn` 之前新增 `+.whoami.akamai.net,+.browserleaks.com,cbsnewshd-lh.akamaihd.net,f24hls-i.akamaihd.net,blzddist1-a.akamaihd.net`，强制走经代理的境外 DoH（`dns.cloudflare.com` / `dns.google`）。
+  - `"geosite:cn,private,apple"` 改为 `"geosite:cn,private,apple-cn"`，仅 Apple 中国域名走国内 DoH。
+  - 保留主路由独有的 DDNS、订阅源与规则源条目不动。
+- `Files/etc/openclash/custom/openclash_custom_overwrite.sh`：
+  - 切换 `dns.fake-ip-filter-mode: rule`，置顶 Google Play 下载域名（`googleapis.cn`、`xn--ngstr-lra8j.com`、`gvt1/2/3.com`、`dl.google.com`）与上述误收域名返回 `fake-ip` 并置顶到 `rules`（`谷歌服务` / `默认代理`）。
+  - 原有主路由例外（`tailscale.*`、`telegram.*`、`t.me`、`catalog.openclaw.ai`、`miwifi.com`、`market.xiaomi.com`、`push.apple.com`、`docker.io`）及既有黑名单条目均保留转为 `real-ip`。
+  - `dns.proxy-server-nameserver` 升级为加密国内 DoH（`https://223.5.5.5/dns-query`、`https://1.12.12.12/dns-query`）。
+- `Files/etc/crontabs/root`：`auto_upgrade.sh` 定时由 `10:07` 调整为 `04:07`（避开白天用网窗口并错开周一 `04:00` 的 `openclash_chnroute.sh`）。
+
+## 保持差异说明（主路由 vs 旁路由）
+
+- `OC_SelfHeal_AntiLeak` 保持不关 IPv6（符合主路由保留 IPv6 的回归断言）。
+- `us_failover.sh` 维持 `* * * * *`（与 `Tests/test_us_failover.py` 断言一致）。
+- `github.com` / `githubusercontent.com` / `githubassets.com` / `jsdelivr.net` 仍留在主路由首启直连列表，避免影响规则源/订阅拉取死锁（主路由自身为默认网关）。
+
 # 变更记录（2026-12-31）：移除「美国优先」组，策略组首选对齐实机当前选择
 
 **变更**：删除覆写钩子注入的 fallback 组「美国优先」（此前为 `默认代理` 首项）及其所有引用；`默认代理` 首项固定为跨地区 `自动选择`；各 select 策略组首选对齐旁路由 192.168.1.2 实机当前选择。

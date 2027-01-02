@@ -1,6 +1,6 @@
 # OpenClash 自定义 nameserver-policy（需 openclash.config.custom_name_policy=1）
 # 目的：国外域名走 @dns_servers 的 nameserver（境外 DoH，respect-rules=1 下经代理出口），
-# 国内/私有/苹果域名走国内 DoH 直连，既消除 DNS 泄漏（权威侧不再看到国内 ISP 解析器），
+# 国内/私有/苹果中国域名走国内 DoH 直连，既消除 DNS 泄漏（权威侧不再看到国内 ISP 解析器），
 # 又保留国内 CDN 就近解析。
 # 顺序有意义：命中即停，越靠前优先级越高。
 
@@ -10,8 +10,15 @@
   - https://dns.cloudflare.com/dns-query
   - https://dns.google/dns-query
 
-# 国内 / 私有 / 苹果域名：走国内 DoH 直连（不经代理），保 CDN 就近与内网解析。
-"geosite:cn,private,apple":
+# 修正 666OS China.mrs / oc-cn-domain.mrs / geosite:cn 中误收的境外与测漏域名：
+# 强制走经代理的境外 DoH，防止 DNS 泄漏或直连暴露真实宽带 IP。
+"+.whoami.akamai.net,+.browserleaks.com,cbsnewshd-lh.akamaihd.net,f24hls-i.akamaihd.net,blzddist1-a.akamaihd.net":
+  - https://dns.cloudflare.com/dns-query
+  - https://dns.google/dns-query
+
+# 国内 / 私有 / 苹果中国域名：走国内 DoH 直连（不经代理），保 CDN 就近与内网解析。
+# 海外 Apple 域名（apple.com / icloud.com / apps.apple.com 等）跟随「苹果服务」策略走境外 DoH。
+"geosite:cn,private,apple-cn":
   - https://doh.pub/dns-query
   - https://dns.alidns.com/dns-query
 

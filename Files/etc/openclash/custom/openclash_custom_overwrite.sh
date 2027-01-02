@@ -22,7 +22,9 @@ ruby_edit "$CONFIG_FILE" "['dns']['listen']" '"127.0.0.1:7874"'
 #   2) 注入跨地区 url-test「自动选择」，并把「默认代理」首项固定为它（不再注入「美国优先」fallback）
 #   3) 存在「备用服务商」时注入「备用自动」「备用策略」；微软服务/人工智能/谷歌服务/苹果服务/社交平台
 #      首项固定为「备用策略」（与 192.168.1.2 实机当前选择一致）
-#   4) 补齐 Tailscale / Telegram / OpenClaw / 小米 / Apple 推送 / Docker 的 fake-ip-filter 与 Tailscale DIRECT 规则
+#   4) 切为 fake-ip-filter-mode: rule，置顶 Google Play 与规则集误收的境外/测漏域名返回 fake-ip 并走代理，
+#      其余原有例外（Tailscale / Telegram / OpenClaw / 小米 / Apple 推送 / Docker 等）转为 real-ip，并置顶 Tailscale DIRECT 规则
+#   5) 将 proxy-server-nameserver 升级为加密国内 DoH（223.5.5.5 / 1.12.12.12）
 ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
   path = ARGV[0]
   data = YAML.load_file(path)
@@ -134,22 +136,85 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
     end
   end
 
-  # 3) Tailscale 控制面/中继、Telegram、OpenClaw、小米、Apple 推送、Docker 必须拿真实 IP
+  # 3) 将 fake-ip-filter 切为 rule 模式：Google Play 与误收境外/测漏域名置顶走 fake-ip，
+  #    原有例外（Tailscale / Telegram / OpenClaw / 小米 / Apple 推送 / Docker 等）保留为 real-ip；
+  #    同时将 proxy-server-nameserver 升级为加密国内 DoH（防明文 UDP 53 劫持/窥探）。
+  gp_rules = [
+    ["DOMAIN-SUFFIX", "googleapis.cn"],
+    ["DOMAIN-SUFFIX", "xn--ngstr-lra8j.com"],
+    ["DOMAIN-SUFFIX", "gvt1.com"],
+    ["DOMAIN-SUFFIX", "gvt2.com"],
+    ["DOMAIN-SUFFIX", "gvt3.com"],
+    ["DOMAIN", "dl.google.com"],
+  ]
+  force_proxy_rules = [
+    ["DOMAIN-SUFFIX", "browserleaks.com"],
+    ["DOMAIN-SUFFIX", "whoami.akamai.net"],
+    ["DOMAIN", "cbsnewshd-lh.akamaihd.net"],
+    ["DOMAIN", "f24hls-i.akamaihd.net"],
+    ["DOMAIN", "blzddist1-a.akamaihd.net"],
+  ]
   dns = data["dns"]
   if dns.is_a?(Hash)
-    filter = (dns["fake-ip-filter"] ||= [])
+    old = Array(dns["fake-ip-filter"]).dup
     %w[
       +.tailscale.com +.tailscale.io +.tailscale.net
       +.telegram.org +.t.me +.telegram.me +.telegram-cdn.org +.cdn-telegram.org
       +.catalog.openclaw.ai +.miwifi.com +.market.xiaomi.com +.push.apple.com +.docker.io
     ].each do |d|
-      filter << d unless filter.include?(d)
+      old << d unless old.include?(d)
     end
+    out = (gp_rules + force_proxy_rules).map { |t, d| "#{t},#{d},fake-ip" }
+    dns["proxy-server-nameserver"] = [
+      "https://223.5.5.5/dns-query",
+      "https://1.12.12.12/dns-query",
+    ]
+    append_rule = lambda { |r| out << r unless out.include?(r) }
+    old.each do |item|
+      s = item.to_s.strip
+      next if s.empty? || s == "MATCH,fake-ip"
+      if s.end_with?(",real-ip") || s.end_with?(",fake-ip")
+        append_rule.call(s)
+      elsif s.start_with?("rule-set:")
+        s.sub(/^rule-set:/, "").split(",").each do |rs|
+          rs = rs.strip
+          append_rule.call("RULE-SET,#{rs},real-ip") unless rs.empty?
+        end
+      elsif s.start_with?("geosite:")
+        s.sub(/^geosite:/, "").split(",").each do |gs|
+          gs = gs.strip
+          append_rule.call("GEOSITE,#{gs},real-ip") unless gs.empty?
+        end
+      elsif s.include?("*")
+        wc = s.start_with?("+.") ? s.sub(/^\+\./, "*.") : (s.start_with?(".") ? "*#{s}" : s)
+        append_rule.call("DOMAIN-WILDCARD,#{wc},real-ip")
+      elsif s.start_with?("+.")
+        append_rule.call("DOMAIN-SUFFIX,#{s.sub(/^\+\./, "")},real-ip")
+      elsif s.start_with?(".")
+        append_rule.call("DOMAIN-SUFFIX,#{s.sub(/^\./, "")},real-ip")
+      else
+        append_rule.call("DOMAIN,#{s},real-ip")
+      end
+    end
+    out << "MATCH,fake-ip"
+    dns["fake-ip-filter-mode"] = "rule"
+    dns["fake-ip-filter"] = out
   end
 
-  # 4) Tailscale 控制面/中继直连规则置顶
+  # 4) 规则置顶：Tailscale 直连 + Google Play / 误收境外与测漏域名走代理
   rules = data["rules"]
   if rules.is_a?(Array)
+    group_names = Array(data["proxy-groups"]).map { |g| g.is_a?(Hash) ? g["name"] : nil }.compact
+    target = group_names.include?("谷歌服务") ? "谷歌服务" : "默认代理"
+    proxy_target = group_names.include?("默认代理") ? "默认代理" : target
+    force_proxy_rules.reverse_each do |t, d|
+      prefix = "#{t},#{d},"
+      rules.unshift("#{prefix}#{proxy_target}") unless rules.any? { |x| x.to_s.start_with?(prefix) }
+    end
+    gp_rules.reverse_each do |t, d|
+      prefix = "#{t},#{d},"
+      rules.unshift("#{prefix}#{target}") unless rules.any? { |x| x.to_s.start_with?(prefix) }
+    end
     %w[DOMAIN-SUFFIX,tailscale.com DOMAIN-SUFFIX,tailscale.io DOMAIN-SUFFIX,tailscale.net].reverse_each do |r|
       rules.unshift("#{r},DIRECT") unless rules.any? { |x| x.to_s.start_with?(r) }
     end
