@@ -47,16 +47,16 @@ class OverwriteModuleTest(unittest.TestCase):
         # 主路由保留 IPv6：不得在 YAML 段关掉 dns.ipv6（旁路由才关）
         self.assertNotIn("dns", data)
         provider = data["proxy-providers*"]["set"]
-        self.assertEqual(provider["interval"], 3600)
-        self.assertEqual(provider["health-check"]["interval"], 180)
+        self.assertEqual(provider["interval"], 21600)
+        self.assertEqual(provider["health-check"]["interval"], 600)
         self.assertEqual(provider["health-check"]["timeout"], 5000)
-        self.assertEqual(provider["health-check"]["lazy"], False)
+        self.assertEqual(provider["health-check"]["lazy"], True)
         self.assertEqual(provider["health-check"]["expected-status"], 204)
         group = data["<proxy-groups>*"]
         self.assertEqual(group["where"]["type"], "/^(url-test|fallback|load-balance)$/")
-        self.assertEqual(group["set"]["interval"], 180)
+        self.assertEqual(group["set"]["interval"], 300)
         self.assertEqual(group["set"]["timeout"], 5000)
-        self.assertEqual(group["set"]["lazy"], False)
+        self.assertEqual(group["set"]["lazy"], True)
         self.assertEqual(group["set"]["expected-status"], 204)
         self.assertEqual(group["set"]["empty-fallback"], "DIRECT")
 

@@ -64,7 +64,13 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
         auto["lazy"] = false
         auto["expected-status"] = 204
         auto["empty-fallback"] = "DIRECT"
-        auto["include-all"] = true
+        if data["proxy-providers"].is_a?(Hash) && data["proxy-providers"].key?("优质服务商")
+          auto["use"] = ["优质服务商"]
+          auto.delete("include-all")
+        else
+          auto["include-all"] = true
+          auto.delete("use")
+        end
         auto["filter"] = filter
         auto.delete("proxies")
 
@@ -170,9 +176,11 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
       "https://1.12.12.12/dns-query",
     ]
     append_rule = lambda { |r| out << r unless out.include?(r) }
+    has_oc_cn = data["rule-providers"].is_a?(Hash) && data["rule-providers"].key?("oc-cn-domain")
     old.each do |item|
       s = item.to_s.strip
       next if s.empty? || s == "MATCH,fake-ip"
+      next if has_oc_cn && (s == "rule-set:China" || s == "RULE-SET,China,real-ip")
       if s.end_with?(",real-ip") || s.end_with?(",fake-ip")
         append_rule.call(s)
       elsif s.start_with?("rule-set:")
@@ -217,6 +225,86 @@ ruby -ryaml -rYAML -I /usr/share/openclash -E UTF-8 -e '
     end
     %w[DOMAIN-SUFFIX,tailscale.com DOMAIN-SUFFIX,tailscale.io DOMAIN-SUFFIX,tailscale.net].reverse_each do |r|
       rules.unshift("#{r},DIRECT") unless rules.any? { |x| x.to_s.start_with?(r) }
+    end
+  end
+
+  # 5) 规则集去重：有 oc-cn-domain 时，将 nameserver-policy 中的 geosite:cn 替换为 rule-set:oc-cn-domain
+  if dns.is_a?(Hash) && dns["nameserver-policy"].is_a?(Hash) && data["rule-providers"].is_a?(Hash) && data["rule-providers"].key?("oc-cn-domain")
+    new_policy = {}
+    dns["nameserver-policy"].each do |k, v|
+      ks = k.to_s
+      if ks.start_with?("geosite:")
+        items = ks.sub(/^geosite:/, "").split(",").map(&:strip).reject(&:empty?)
+        if items.include?("cn")
+          rest = items.reject { |p| p == "cn" }
+          new_policy["rule-set:oc-cn-domain"] = v
+          new_policy["geosite:#{rest.join(",")}"] = v unless rest.empty?
+        else
+          new_policy[k] = v
+        end
+      else
+        new_policy[k] = v
+      end
+    end
+    dns["nameserver-policy"] = new_policy
+  end
+
+  # 6) 补接已定义但未引用的 Facebook / FacebookIP 规则集
+  if rules.is_a?(Array) && data["rule-providers"].is_a?(Hash)
+    gnames = Array(data["proxy-groups"]).map { |g| g.is_a?(Hash) ? g["name"] : nil }.compact
+    fb_target = gnames.include?("社交平台") ? "社交平台" : (gnames.include?("默认代理") ? "默认代理" : "DIRECT")
+    if data["rule-providers"].key?("Facebook") && !rules.any? { |x| x.to_s.start_with?("RULE-SET,Facebook,") }
+      idx = rules.index { |x| x.to_s.start_with?("RULE-SET,SocialMedia,") } || rules.index { |x| x.to_s.start_with?("RULE-SET,Proxy,") }
+      idx ? rules.insert(idx, "RULE-SET,Facebook,#{fb_target}") : rules.push("RULE-SET,Facebook,#{fb_target}")
+    end
+    if data["rule-providers"].key?("FacebookIP") && !rules.any? { |x| x.to_s.start_with?("RULE-SET,FacebookIP,") }
+      idx = rules.index { |x| x.to_s.start_with?("RULE-SET,SocialMediaIP,") } || rules.index { |x| x.to_s.start_with?("RULE-SET,ProxyIP,") }
+      idx ? rules.insert(idx, "RULE-SET,FacebookIP,#{fb_target},no-resolve") : rules.push("RULE-SET,FacebookIP,#{fb_target},no-resolve")
+    end
+  end
+
+  # 7) 策略组正则修正（移除占位符、补齐倍率过滤、修复「马其它」与「新」误排新西兰）
+  fix_filter = lambda do |val|
+    next val unless val.is_a?(String)
+    s = val.dup
+    s.gsub!("排除1|排除2|5x", "排除1|排除2|(?:[2-9]|[1-9]\\d)(?:\\.\\d+)?[x×倍]")
+    s.gsub!("马其它", "马耳他")
+    s.gsub!("|台|新|日|", "|台|新加坡|日|")
+    s
+  end
+  if data["groups"].nil? && data["proxy-groups"].is_a?(Array)
+    data["proxy-groups"].each do |g|
+      next unless g.is_a?(Hash) && g["filter"].is_a?(String)
+      g["filter"] = fix_filter.call(g["filter"])
+    end
+  end
+  %w[FilterHK FilterSG FilterJP FilterKR FilterUS FilterTW FilterEU FilterOT FilterAL].each do |k|
+    data[k] = fix_filter.call(data[k]) if data[k].is_a?(String)
+  end
+
+  # 8) 关闭 Mihomo 内置 NTP（由 OpenWrt sysntpd 统一校时，避免双写系统时钟）
+  data["ntp"]["enable"] = false if data["ntp"].is_a?(Hash)
+
+  # 9) rule-providers：github.com 规则源走代理更新（oc-cn-domain 走 jsDelivr 保持直连确保冷启动可用）
+  if data["rule-providers"].is_a?(Hash)
+    gnames = Array(data["proxy-groups"]).map { |g| g.is_a?(Hash) ? g["name"] : nil }.compact
+    rp_proxy = gnames.include?("默认代理") ? "默认代理" : nil
+    if rp_proxy
+      data["rule-providers"].each do |name, p|
+        next unless p.is_a?(Hash) && p["type"] == "http" && p["proxy"].nil?
+        u = p["url"].to_s
+        p["proxy"] = rp_proxy if u.start_with?("https://github.com/")
+      end
+    end
+  end
+
+  # 10) sniffer.skip-domain 补齐 Tailscale 域名，减少无谓嗅探
+  if data["sniffer"].is_a?(Hash)
+    skips = (data["sniffer"]["skip-domain"] ||= [])
+    if skips.is_a?(Array)
+      %w[+.tailscale.com +.tailscale.io +.tailscale.net].each do |d|
+        skips << d unless skips.include?(d)
+      end
     end
   end
 

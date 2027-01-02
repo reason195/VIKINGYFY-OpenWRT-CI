@@ -1,3 +1,13 @@
+# 变更记录（2027-01-02）：同步 OpenClash 全面优化（测速收敛、规则去重、接入 Facebook、正则与 NTP）
+
+## 改动
+
+- `Files/etc/openclash/overwrite/OC_SelfHeal_AntiLeak`：
+  - `proxy-providers*`：订阅刷新 `interval` `3600 → 21600`（6h），健康检查 `interval` `180 → 600`、`lazy: true`。
+  - `<proxy-groups>*`：`interval` `180 → 300`、`lazy: true`（保持主路由不关 IPv6 约定）。
+- `Files/etc/openclash/custom/openclash_custom_overwrite.sh`：同步 `自动选择` 隔离「优质服务商」、`oc-cn-domain` 规则去重与 `nameserver-policy` 拆分、接入 `Facebook` / `FacebookIP`、正则修正、关闭内置 `ntp`、`github.com` 规则源走代理、`sniffer.skip-domain` 补齐 Tailscale。
+- `Tests/test_openclash_overwrite_module.py`：同步更新 `OC_SelfHeal_AntiLeak` 新阈值断言。
+
 # 变更记录（2027-01-02）：同步 DNS 防泄漏与规则集误判修复 + 升级窗口调至凌晨
 
 **背景**：检视主路由仓库时发现与旁路由仓库（`VIKINGYFY-OpenWRT-CI-SideRouter`）存在同类 DNS 防泄漏/分流隐患：OpenClash `fake-ip-filter` 仍为黑名单模式、`geosite:cn`/`China.mrs`/`oc-cn-domain.mrs` 误收境外与测漏域名、`geosite:apple` 让海外 Apple 域名走国内 DoH、`proxy-server-nameserver` 使用明文 UDP，以及 `auto_upgrade` 仍停在白天 `10:07`。
